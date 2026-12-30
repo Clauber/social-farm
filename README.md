@@ -23,6 +23,12 @@ Na Social Farm, uma **persona** reúne os perfis de um criador. A Lia tem um ún
 
 Você cria as contas e publica os vídeos nos próprios aplicativos. [Veja como criar seus perfis](https://gabrielbuzzi.com/farm/presente/).
 
+> **Quer atrair clientes para o seu SaaS com vídeos?**
+>
+> Gabriel Buzzi ensina a combinar conteúdo orgânico, vídeos de criadores (UGC) e anúncios para divulgar seu produto.
+>
+> [Conheça o curso **SaaS do Zero à Escala**](https://gabrielbuzzi.com/aplicativos?utm_source=social_farm&utm_medium=referral&utm_campaign=saas_do_zero_a_escala&utm_content=readme) · 883 alunos · 44 aulas
+
 ## Começar
 
 O painel roda no **Mac**, sem cadastro. O iPhone e o Codex são opcionais.
