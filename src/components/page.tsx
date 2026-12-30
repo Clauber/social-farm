@@ -22,7 +22,7 @@ interface PageProps {
 }
 
 /** Moldura de toda página: barra do topo e área de conteúdo, que os filhos medem com `@container/main`. */
-export const Page = ({ title, tabTitle = `${title} · UGC Manager`, parent, actions, children }: PageProps): ReactNode => {
+export const Page = ({ title, tabTitle = `${title} · Social Farming`, parent, actions, children }: PageProps): ReactNode => {
   const back = useListOrigin(parent)
   return (
     <div className="@container/main flex flex-1 flex-col">

@@ -1,4 +1,4 @@
-# UGC Manager
+# Social Farming
 
 Painel local, sem deploy e sem login. Veja o README para o funcionamento.
 

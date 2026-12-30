@@ -83,7 +83,7 @@ export const AppSidebar = ({ navigation: { personas, pendingToday } }: AppSideba
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" render={<Link to="/" onClick={() => setOpenMobile(false)} />}>
               <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><UserRoundIcon /></span>
-              <span className="font-semibold">UGC Manager</span>
+              <span className="font-semibold">Social Farming</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

@@ -31,5 +31,5 @@ export const PageError = (): ReactNode => {
 
 /** Erro do painel inteiro, quando nem a barra lateral carregou. */
 export const PanelError = (): ReactNode => (
-  <main className="flex min-h-svh"><title>UGC Manager</title><LoadFailure /></main>
+  <main className="flex min-h-svh"><title>Social Farming</title><LoadFailure /></main>
 )
