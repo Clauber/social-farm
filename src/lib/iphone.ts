@@ -1,3 +1,4 @@
+import type { Device } from '@/lib/device'
 import type { Platform } from '@/lib/platform'
 
 export interface PhoneAccount {
@@ -6,6 +7,7 @@ export interface PhoneAccount {
   handle: string
   reason: string
   today: number
+  device: Device | null
 }
 
 export interface Suggestion {
@@ -43,6 +45,8 @@ export interface PhoneJob {
   accountId: number
   platform: Platform
   handle: string
+  /** Aparelho no momento em que a fila começou. Sem `id`, é uma fila anterior ao cadastro de aparelhos. */
+  device: Omit<Device, 'id'> & { id: number | null }
   minutes: number
   status: 'queued' | 'running' | 'retrying' | 'done' | 'failed' | 'stopped'
   detail: string

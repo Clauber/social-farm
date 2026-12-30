@@ -63,7 +63,7 @@ const Videos = ({ overview, sort }: VideosProps): ReactNode => {
 }
 
 export const PersonaPage = (): ReactNode => {
-  const { overview, warmups } = useLoaderData<PersonaScreen>()
+  const { overview, warmups, devices } = useLoaderData<PersonaScreen>()
   const [params] = useSearchParams()
   const period = readPeriod(params)
   const { persona, photos, accounts, videos, periodVideos, summary, followers, growth, lastPostedAt, portrait } = overview
@@ -98,7 +98,7 @@ export const PersonaPage = (): ReactNode => {
           </div>
         )}
         <aside className={cn('grid min-w-0 items-start gap-4 @2xl/main:grid-cols-2', hasMetrics && '@4xl/main:grid-cols-1')}>
-          <AccountList personaId={persona.id} accounts={accounts} />
+          <AccountList devices={devices} personaId={persona.id} accounts={accounts} />
           <PhotoGallery personaId={persona.id} photos={photos} />
           {persona.about && (
             <Card>

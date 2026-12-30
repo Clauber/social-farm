@@ -1,16 +1,18 @@
 import { nowInSeconds } from '@/lib/dates'
 import type { Platform } from '@/lib/platform'
 import { inTransaction } from '@/server/db'
+import { pinDefaultIphone } from '@/server/devices'
 import { removeMedia, savePhoto } from '@/server/media'
 import { type Result, failure, success } from '@/lib/result'
 import {
-  deleteAccount, deletePersona, deletePhoto, deleteWarmup, findAccountOwner, getAccount, getPersona, insertAccount,
-  insertPersona, insertPhoto, insertWarmup, listPhotos, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup,
-  updateWarmupRule,
+  deleteAccount, deleteDevice, deletePersona, deletePhoto, deleteWarmup, findAccountOwner, getAccount, getDevice, getPersona,
+  insertAccount, insertDevice, insertPersona, insertPhoto, insertWarmup, listDevices, listPhotos, renameDevice, setAccountDevice,
+  setDeviceAccounts, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup, updateWarmupRule,
 } from '@/server/store'
 import { type UpdateStatus, checkUpdate, startUpdate } from '@/server/update'
 import { validate } from '@/server/validate'
 import { type NewAccountInput, newAccountSchema } from '@/schemas/account'
+import { type EditDeviceInput, type NewDeviceInput, editDeviceSchema, newDeviceSchema } from '@/schemas/device'
 import { idSchema } from '@/schemas/id'
 import {
   type EditPersonaInput, type NewPersonaInput, type NewPhotosInput, editPersonaSchema, newPersonaSchema, newPhotosSchema,
@@ -19,6 +21,7 @@ import { type SaveWarmupInput, type WarmupRuleInput, saveWarmupSchema, warmupRul
 
 const PERSONA_GONE = 'Essa persona não existe mais.'
 const PHOTO_GONE = 'Essa foto não existe mais.'
+const DEVICE_GONE = 'Esse aparelho não existe mais.'
 
 /** Salva todas as fotos ou nenhuma. */
 const savePhotos = async (photos: File[]): Promise<Result<string[]>> => {
@@ -84,11 +87,46 @@ export const deletePersonaAction = async (id: number): Promise<Result<null>> => 
 export const addAccountAction = async (input: NewAccountInput): Promise<Result<null>> => {
   const fields = validate(newAccountSchema, input)
   if (!fields.ok) return fields
-  const { personaId, handle, platform } = fields.value
+  const { personaId, handle, platform, deviceId } = fields.value
   if (!getPersona(personaId)) return failure(PERSONA_GONE)
   const free = checkHandleIsFree(handle, platform)
   if (!free.ok) return free
-  insertAccount(personaId, handle, platform)
+  if (deviceId && !getDevice(deviceId)) return failure(DEVICE_GONE, 'deviceId')
+  insertAccount(personaId, handle, platform, deviceId)
+  return success(null)
+}
+
+export const setAccountDeviceAction = async (accountId: number, deviceId: number): Promise<Result<null>> => {
+  if (!getAccount(idSchema.parse(accountId))) return failure('Essa conta não existe mais.')
+  if (!getDevice(idSchema.parse(deviceId))) return failure(DEVICE_GONE)
+  setAccountDevice(accountId, deviceId)
+  return success(null)
+}
+
+export const addDeviceAction = async (input: NewDeviceInput): Promise<Result<null>> => {
+  const fields = validate(newDeviceSchema, input)
+  if (!fields.ok) return fields
+  const { accountIds, ...device } = fields.value
+  if (listDevices().some(({ serial }) => serial === device.serial)) return failure('Esse aparelho já está cadastrado.')
+  if (device.system === 'ios') await pinDefaultIphone(device.serial)
+  inTransaction(() => setDeviceAccounts(insertDevice(device), accountIds))
+  return success(null)
+}
+
+export const updateDeviceAction = async (input: EditDeviceInput): Promise<Result<null>> => {
+  const fields = validate(editDeviceSchema, input)
+  if (!fields.ok) return fields
+  const { id, name, accountIds } = fields.value
+  if (!getDevice(id)) return failure(DEVICE_GONE)
+  inTransaction(() => {
+    renameDevice(id, name)
+    setDeviceAccounts(id, accountIds)
+  })
+  return success(null)
+}
+
+export const deleteDeviceAction = async (id: number): Promise<Result<null>> => {
+  deleteDevice(idSchema.parse(id))
   return success(null)
 }
 

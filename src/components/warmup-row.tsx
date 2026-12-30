@@ -17,10 +17,12 @@ const STRIP_DAYS = 14
 interface WarmupRowProps {
   warmup: WarmupOverview
   rule: WarmupRule
+  /** Com um aparelho só, dizer qual é não ajuda. */
+  showDevice: boolean
 }
 
-export const WarmupRow = ({ warmup, rule }: WarmupRowProps): ReactNode => {
-  const { persona, account, portrait, sessions, assessment } = warmup
+export const WarmupRow = ({ warmup, rule, showDevice }: WarmupRowProps): ReactNode => {
+  const { persona, account, device, portrait, sessions, assessment } = warmup
   const paused = persona.status === 'paused'
   const last = sessions[0]
   return (
@@ -37,7 +39,7 @@ export const WarmupRow = ({ warmup, rule }: WarmupRowProps): ReactNode => {
           <h3 className="truncate text-[15px] font-semibold tracking-[-0.015em]">
             <Link to={`/aquecimento/${account.id}`} aria-label={`${persona.name} · ${accountLabel(account)}`} className="rounded-sm outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset">{persona.name}</Link>
           </h3>
-          <p className="mb-1 truncate text-[13px] text-muted-foreground">{accountLabel(account)}{paused && ', pausada'}</p>
+          <p className="mb-1 text-[13px] wrap-anywhere text-muted-foreground">{accountLabel(account)}{showDevice && `, ${device?.name ?? 'sem aparelho'}`}{paused && ', pausada'}</p>
           <WarmupBadge state={assessment.state} />
         </div>
       </div>

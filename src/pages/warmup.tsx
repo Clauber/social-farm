@@ -18,7 +18,7 @@ import type { WarmupScreen } from '@/server/screens'
 const TITLE = 'Aquecimento'
 
 export const WarmupPage = (): ReactNode => {
-  const { rule, warmups, pendingToday, phoneAccounts } = useLoaderData<WarmupScreen>()
+  const { rule, warmups, pendingToday, phoneAccounts, devices } = useLoaderData<WarmupScreen>()
   if (warmups.length === 0) {
     return (
       <Page title={TITLE} actions={<EditWarmupRule rule={rule} />}>
@@ -52,7 +52,7 @@ export const WarmupPage = (): ReactNode => {
         <section aria-label="Contas">
           <h2 className="section-title mb-4">Contas</h2>
           <Card className="py-0">
-            <ul className="divide-y">{warmups.map((warmup) => <WarmupRow key={warmup.account.id} warmup={warmup} rule={rule} />)}</ul>
+            <ul className="divide-y">{warmups.map((warmup) => <WarmupRow key={warmup.account.id} warmup={warmup} rule={rule} showDevice={devices.length > 1} />)}</ul>
           </Card>
         </section>
       </Page>

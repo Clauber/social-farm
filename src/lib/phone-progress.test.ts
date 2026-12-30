@@ -7,7 +7,7 @@ const progress = (values: Partial<PhoneProgress>): PhoneProgress => ({
   started: START, likes: [], comments: [], searches: [], events: [], warning: '', ...values,
 })
 const job = (values?: Partial<PhoneProgress>): PhoneJob => ({
-  id: 'a', accountId: 1, platform: 'tiktok', handle: 'bia', minutes: 2, status: 'running', detail: '', progress: values && progress(values),
+  id: 'a', accountId: 1, platform: 'tiktok', handle: 'bia', device: { id: 1, name: 'iPhone', system: 'ios', serial: null }, minutes: 2, status: 'running', detail: '', progress: values && progress(values),
 })
 
 describe('andamento da sessão no iPhone', () => {

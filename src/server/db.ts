@@ -114,6 +114,16 @@ const MIGRATIONS = [
     video_count, last_attempt_at, last_synced_at, last_error, marked_warm_at FROM accounts;
   DROP TABLE accounts;
   ALTER TABLE accounts_new RENAME TO accounts`,
+  // Sem número de série, vale o iPhone padrão do `iph`: quem já usava o painel continua sem configurar nada.
+  `CREATE TABLE devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    system TEXT NOT NULL CHECK (system IN ('ios', 'android')),
+    serial TEXT UNIQUE
+  );
+  INSERT INTO devices (name, system) VALUES ('iPhone', 'ios');
+  ALTER TABLE accounts ADD COLUMN device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL;
+  UPDATE accounts SET device_id = (SELECT id FROM devices)`,
 ]
 
 const migrate = (database: DatabaseSync): void => {

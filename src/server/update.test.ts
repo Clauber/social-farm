@@ -140,8 +140,8 @@ describe('impedimentos', () => {
     const batch = { id: 'fila', active: true, pid: process.pid, minutes: 10, prompt: '', jobs: [{ id: 'conta', status: 'queued' }] }
     getDb().prepare('INSERT INTO phone_batches VALUES (?, 1, ?, ?)').run('fila', Date.now(), JSON.stringify(batch))
     try {
-      expect(await blocked()).toContain('iPhone')
-      expect(await startUpdate(local)).toMatchObject({ ok: false, error: expect.stringContaining('iPhone') })
+      expect(await blocked()).toContain('celular')
+      expect(await startUpdate(local)).toMatchObject({ ok: false, error: expect.stringContaining('celular') })
       expect(process.send).not.toHaveBeenCalled()
     } finally {
       getDb().exec('DELETE FROM phone_batches')
