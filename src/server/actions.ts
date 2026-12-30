@@ -8,6 +8,7 @@ import {
   insertPersona, insertPhoto, insertWarmup, listPhotos, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup,
   updateWarmupRule,
 } from '@/server/store'
+import { type UpdateStatus, checkUpdate, startUpdate } from '@/server/update'
 import { validate } from '@/server/validate'
 import { type NewAccountInput, newAccountSchema } from '@/schemas/account'
 import { idSchema } from '@/schemas/id'
@@ -148,3 +149,7 @@ export const updateWarmupRuleAction = async (input: WarmupRuleInput): Promise<Re
   updateWarmupRule(rule.value)
   return success(null)
 }
+
+export const checkUpdateAction = async (force: boolean): Promise<Result<UpdateStatus>> => checkUpdate(force === true)
+
+export const updatePanelAction = async (): Promise<Result<number>> => startUpdate()

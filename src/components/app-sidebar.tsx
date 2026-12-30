@@ -6,9 +6,10 @@ import { Portrait } from '@/components/portrait'
 import { useSync } from '@/components/sync-provider'
 import { Button } from '@/components/ui/button'
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel,
   SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarTrigger, useSidebar,
 } from '@/components/ui/sidebar'
+import { UpdateButton } from '@/components/update-button'
 import { WarmupRing } from '@/components/warmup-ring'
 import mark from '@/icon.svg'
 import { cn } from '@/lib/utils'
@@ -138,6 +139,7 @@ export const AppSidebar = ({ navigation: { personas, pendingToday } }: AppSideba
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
+        <SidebarFooter className="border-t border-sidebar-border px-3 py-2"><UpdateButton /></SidebarFooter>
         <SidebarRail />
       </Sidebar>
     </>

@@ -10,9 +10,9 @@
   },
   "scripts": {
     "configurar": "node scripts/configurar.mjs",
-    "dev": "node scripts/ensure-yt-dlp.mjs && vite",
+    "dev": "node scripts/painel.mjs dev",
     "build": "vite build && vite build --ssr src/server/app.ts --outDir dist/server",
-    "start": "node scripts/ensure-yt-dlp.mjs && pnpm build && vite preview",
+    "start": "node scripts/painel.mjs start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

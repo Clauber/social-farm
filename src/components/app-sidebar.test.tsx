@@ -34,6 +34,7 @@ const current = (): (string | null)[] => screen.getAllByRole('link', { current: 
 describe('barra lateral', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, value: { changes: [], blocked: null, error: null } }))
   })
 
   it('resume a situação de cada persona', () => {

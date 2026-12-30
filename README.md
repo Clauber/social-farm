@@ -73,6 +73,19 @@ cd ~/social-farm
 pnpm dev
 ```
 
+## Atualizar
+
+Quando houver novidade, um número aparece em **Atualizações**, no fim da barra lateral. Clique ali, veja o que mudou e escolha **Atualizar agora**. O painel fecha, instala a versão nova e volta sozinho. Seus dados continuam em `data/`.
+
+Se você instalou antes de esse botão existir, encerre o painel com **Control + C** e atualize uma vez pelo Terminal.
+
+```bash
+cd ~/social-farm
+git pull
+pnpm install
+pnpm dev
+```
+
 ## Primeiro aquecimento
 
 1. Clique em **Nova persona**. Preencha **Nome** e informe o `@` ou o link de cada perfil que quiser acompanhar. Clique em **Criar persona**.
@@ -176,7 +189,7 @@ Ao abrir o painel, a Farm consulta as contas de personas ativas se já passaram 
 
 O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do Codex.
 
-Fora das [sessões no iPhone](#sessões-no-iphone), a Farm acessa o TikTok para ler perfis públicos e o GitHub para baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
+Fora das [sessões no iPhone](#sessões-no-iphone), a Farm acessa o TikTok para ler perfis públicos e o GitHub para procurar atualizações do painel, baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
 
 **Para fazer uma cópia de segurança**, pare a fila do iPhone, encerre o painel e copie a pasta `data/` inteira para um local seguro. Ela guarda as personas, fotos, métricas e o histórico. O Git ignora essa pasta.
 
