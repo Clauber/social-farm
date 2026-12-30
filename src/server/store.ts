@@ -1,5 +1,6 @@
 import { getDb, inTransaction } from '@/server/db'
 import { nowInSeconds } from '@/lib/dates'
+import type { Device } from '@/lib/device'
 import type { Platform } from '@/lib/platform'
 import type { TikTokProfile, TikTokVideo } from '@/server/tiktok'
 import type {
@@ -9,7 +10,7 @@ import type {
 const ACCOUNT_COLUMNS = `
   id, persona_id AS personaId, platform, handle, nickname, bio, avatar_file AS avatarFile, followers, likes,
   video_count AS videoCount, last_attempt_at AS lastAttemptAt, last_synced_at AS lastSyncedAt, last_error AS lastError,
-  marked_warm_at AS markedWarmAt
+  marked_warm_at AS markedWarmAt, device_id AS deviceId
 `
 
 const VIDEO_QUERY = `
@@ -49,6 +50,42 @@ export const findAccountOwner = (handle: string, platform: Platform = 'tiktok'):
     handle, platform,
   )?.name ?? null
 
+export const listDevices = (): Device[] => all<Device>('SELECT id, name, system, serial FROM devices ORDER BY id')
+
+export const getDevice = (id: number): Device | null =>
+  one<Device>('SELECT id, name, system, serial FROM devices WHERE id = ?', id)
+
+const onlyDeviceId = (): number | null => {
+  const [device, ...others] = listDevices()
+  return device && others.length === 0 ? device.id : null
+}
+
+export const insertDevice = ({ name, system, serial }: Omit<Device, 'id'>): number =>
+  Number(getDb().prepare('INSERT INTO devices (name, system, serial) VALUES (?, ?, ?)').run(name, system, serial).lastInsertRowid)
+
+export const renameDevice = (id: number, name: string): void => {
+  getDb().prepare('UPDATE devices SET name = ? WHERE id = ?').run(name, id)
+}
+
+export const setDeviceSerial = (id: number, serial: string): void => {
+  getDb().prepare('UPDATE devices SET serial = ? WHERE id = ?').run(serial, id)
+}
+
+/** As contas ficam sem aparelho. O histórico delas não muda. */
+export const deleteDevice = (id: number): void => {
+  getDb().prepare('DELETE FROM devices WHERE id = ?').run(id)
+}
+
+export const setAccountDevice = (accountId: number, deviceId: number | null): void => {
+  getDb().prepare('UPDATE accounts SET device_id = ? WHERE id = ?').run(deviceId, accountId)
+}
+
+/** Deixa no aparelho só as contas da lista. Uma conta que estava em outro aparelho muda para este. */
+export const setDeviceAccounts = (deviceId: number, accountIds: number[]): void => {
+  getDb().prepare('UPDATE accounts SET device_id = NULL WHERE device_id = ?').run(deviceId)
+  for (const accountId of accountIds) setAccountDevice(accountId, deviceId)
+}
+
 export const listVideos = (): Video[] => all<Video>(`${VIDEO_QUERY} ORDER BY v.posted_at DESC`)
 
 export const countVideos = (accountId: number): number =>
@@ -85,9 +122,13 @@ export const deletePersona = (id: number): string[] => {
   return files
 }
 
-export const insertAccount = (personaId: number, handle: string, platform: Platform = 'tiktok'): number =>
+/** Sem aparelho informado, a conta fica no único cadastrado. Com mais de um, espera a escolha. */
+export const insertAccount = (
+  personaId: number, handle: string, platform: Platform = 'tiktok', deviceId: number | null = onlyDeviceId(),
+): number =>
   Number(
-    getDb().prepare('INSERT INTO accounts (persona_id, handle, platform) VALUES (?, ?, ?)').run(personaId, handle, platform).lastInsertRowid,
+    getDb().prepare('INSERT INTO accounts (persona_id, handle, platform, device_id) VALUES (?, ?, ?, ?)')
+      .run(personaId, handle, platform, deviceId).lastInsertRowid,
   )
 
 export const deleteAccount = (id: number): string[] => {

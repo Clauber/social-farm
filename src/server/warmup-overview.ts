@@ -1,11 +1,13 @@
 import { listOverviews } from '@/server/overview'
-import { getWarmupRule, listWarmupSessions } from '@/server/store'
+import { getWarmupRule, listDevices, listWarmupSessions } from '@/server/store'
+import type { Device } from '@/lib/device'
 import type { Account, Persona, WarmupRule, WarmupSession } from '@/lib/types'
 import { type WarmupAssessment, type WarmupState, assessWarmup } from '@/lib/warmup'
 
 export interface WarmupOverview {
   persona: Persona
   account: Account
+  device: Device | null
   portrait: string | null
   sessions: WarmupSession[]
   assessment: WarmupAssessment
@@ -22,12 +24,14 @@ const urgency: Record<WarmupState, number> = { warning: 0, cooled: 1, not_starte
 export const listWarmups = (): WarmupBoard => {
   const rule = getWarmupRule()
   const sessions = Map.groupBy(listWarmupSessions(), ({ accountId }) => accountId)
+  const devices = new Map(listDevices().map((device) => [device.id, device]))
   const warmups = listOverviews(null).flatMap(({ persona, accounts, videos, portrait }) =>
     accounts.map((account): WarmupOverview => {
       const ownSessions = sessions.get(account.id) ?? []
       return {
         persona,
         account,
+        device: account.deviceId === null ? null : devices.get(account.deviceId) ?? null,
         portrait,
         sessions: ownSessions,
         assessment: assessWarmup({

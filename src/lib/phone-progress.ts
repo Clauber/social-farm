@@ -15,7 +15,7 @@ export interface PhoneMoment {
   searches: number
 }
 
-/** Resume o que o iPhone está fazendo no instante `now`, em milissegundos. */
+/** Resume o que o aparelho está fazendo no instante `now`, em milissegundos. */
 export const phoneMoment = ({ minutes, progress, failures }: PhoneJob, now: number): PhoneMoment => {
   const totalSeconds = minutes * 60
   const started = progress?.started ?? 0

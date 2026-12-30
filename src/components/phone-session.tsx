@@ -1,5 +1,5 @@
 import { SmartphoneIcon } from 'lucide-react'
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { type Control, useController, useWatch } from 'react-hook-form'
 import { ChoiceField } from '@/components/form/choice-field'
 import { DialogForm } from '@/components/form/form-dialog'
@@ -22,6 +22,19 @@ interface AccountsFieldProps {
   accounts: PhoneAccount[]
 }
 
+interface DeviceGroup {
+  name: string
+  accounts: PhoneAccount[]
+}
+
+/** Contas de cada aparelho. As que ainda não têm um ficam por último. */
+const groupByDevice = (accounts: PhoneAccount[]): DeviceGroup[] => {
+  const groups = [...Map.groupBy(accounts, ({ device }) => device?.id ?? null)]
+  return groups
+    .toSorted(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
+    .map(([, own]) => ({ name: own[0]?.device?.name ?? 'Sem aparelho', accounts: own }))
+}
+
 /** A fila roda na ordem em que as contas foram marcadas. */
 const AccountsField = ({ control, accounts }: AccountsFieldProps): ReactNode => {
   const { field, fieldState } = useController({ control, name: 'ids' })
@@ -29,6 +42,8 @@ const AccountsField = ({ control, accounts }: AccountsFieldProps): ReactNode => 
   const selected = field.value
   const eligible = accounts.filter(({ reason }) => !reason)
   const allSelected = selected.length > 0 && selected.length === eligible.length
+  const groups = groupByDevice(accounts)
+  const only = (own: PhoneAccount[]): void => field.onChange(own.filter(({ reason }) => !reason).map(({ id }) => id))
   return (
     <FieldSet aria-labelledby={titleId} className="gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -44,8 +59,18 @@ const AccountsField = ({ control, accounts }: AccountsFieldProps): ReactNode => 
         </Button>
       </div>
       <div className="max-h-56 divide-y overflow-y-auto rounded-lg border">
-        {accounts.map(({ id, platform, handle, reason, today }) => (
-          <label key={id} className={cn('flex min-h-11 items-center gap-3 px-3 py-2 has-data-checked:bg-accent', reason ? 'text-muted-foreground' : 'cursor-pointer hover:bg-muted/50')}>
+        {groups.map((group) => (
+          <Fragment key={group.name + group.accounts[0]?.id}>
+            {groups.length > 1 && (
+              <div className="sticky top-0 z-10 flex min-h-10 items-center justify-between gap-3 bg-popover px-3">
+                <h3 className="truncate text-muted-foreground">{group.name}</h3>
+                {group.accounts.some(({ reason }) => !reason) && (
+                  <Button type="button" variant="ghost" size="sm" aria-label={`Usar só ${group.name}`} onClick={() => only(group.accounts)}>Usar só este</Button>
+                )}
+              </div>
+            )}
+            {group.accounts.map(({ id, platform, handle, reason, today }) => (
+              <label key={id} className={cn('flex min-h-11 items-center gap-3 px-3 py-2 has-data-checked:bg-accent', reason ? 'text-muted-foreground' : 'cursor-pointer hover:bg-muted/50')}>
             <Checkbox
               disabled={reason !== ''}
               checked={selected.includes(id)}
@@ -56,6 +81,8 @@ const AccountsField = ({ control, accounts }: AccountsFieldProps): ReactNode => 
               <span className="text-xs text-muted-foreground empty:hidden">{reason || (today > 0 && '1 sessão hoje')}</span>
             </span>
           </label>
+            ))}
+          </Fragment>
         ))}
       </div>
       <FieldError errors={[fieldState.error]} />
@@ -162,10 +189,10 @@ export const StartPhoneSession = ({ accounts }: StartPhoneSessionProps): ReactNo
   return (
     <Dialog open={open && !active} onOpenChange={(next) => void toggle(next)}>
       <DialogTrigger render={<Button disabled={busy || active} />}>
-        <SmartphoneIcon data-icon="inline-start" />{active ? 'iPhone em uso' : 'Iniciar sessão'}
+        <SmartphoneIcon data-icon="inline-start" />{active ? 'Fila em andamento' : 'Iniciar sessão'}
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
-        <DialogHeader><DialogTitle>Sessão no iPhone</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Nova sessão</DialogTitle></DialogHeader>
         <PhoneSessionForm accounts={accounts} problems={problems} onStarted={() => setOpen(false)} />
       </DialogContent>
     </Dialog>

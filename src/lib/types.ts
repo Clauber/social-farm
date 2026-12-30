@@ -31,6 +31,8 @@ export interface Account {
   lastSyncedAt: number | null
   lastError: string | null
   markedWarmAt: number | null
+  /** Aparelho em que a conta está conectada. */
+  deviceId: number | null
 }
 
 export interface Video {

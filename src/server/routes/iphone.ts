@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { readLog } from '@/server/iphone-files'
 import { checkAgents, controlBatch, latestBatch, resumeBatch, startBatch } from '@/server/iphone-runner'
-import { canSeeScreen, captureScreen } from '@/server/iphone-screen'
+import { captureScreen, visibleDevice } from '@/server/iphone-screen'
 import { phoneCommandSchema } from '@/schemas/iphone'
 
 const local = (request: Request): boolean => {
@@ -34,15 +34,16 @@ export const getPhoneLog = (request: Request, id: string): Response => {
   return Response.json({ entries: readLog(id) })
 }
 
-/** Imagem da tela do iPhone neste instante. */
+/** Imagem da tela do aparelho da sessão neste instante. */
 export const getPhoneScreen = async (request: Request): Promise<Response> => {
   if (!local(request)) return reject(Error('Acesso local necessário.'), 403)
-  if (!canSeeScreen()) return reject(Error('Nenhuma sessão em andamento no iPhone.'))
+  const device = visibleDevice()
+  if (!device) return reject(Error('Nenhuma sessão em andamento.'))
   try {
-    return new Response(await captureScreen(), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } })
+    return new Response(await captureScreen(device), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } })
   } catch (error) {
-    console.error('Falha ao capturar a tela do iPhone', error)
-    return reject(Error('Não foi possível capturar a tela do iPhone.'), 503)
+    console.error(`Falha ao capturar a tela de ${device.name}`, error)
+    return reject(Error('Não foi possível capturar a tela do aparelho.'), 503)
   }
 }
 

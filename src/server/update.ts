@@ -78,7 +78,7 @@ const changedFiles = async (root: string, ...revisions: string[]): Promise<strin
   (await git(root, 'diff', '--name-only', '-z', ...revisions)).split('\0').filter(Boolean)
 
 const findBlock = async (root: string): Promise<string | null> => {
-  if (latestBatch()?.active) return 'Há uma sessão em andamento no iPhone. Espere terminar ou pare a fila.'
+  if (latestBatch()?.active) return 'Há uma sessão em andamento no celular. Espere terminar ou pare a fila.'
   const branch = await git(root, 'branch', '--show-current')
   if (branch !== 'main') return `O projeto está ${branch ? `na branch ${branch}` : 'fora de uma branch'}. Volte para a main para atualizar.`
   if (await git(root, 'rev-list', '--count', `${TARGET}..HEAD`) !== '0') return 'Este Mac tem commits que não estão no GitHub. Atualize pelo Terminal.'

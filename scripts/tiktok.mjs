@@ -1,20 +1,24 @@
 // Em alguns perfis o TikTok omite “Mudar de conta” da árvore de acessibilidade.
 // A outra versão tem controles de edição e a aba privada do próprio perfil.
-export const profile = (els, handle) => {
+// No Android, só o próprio perfil tem o botão de editar. O @ fica logo acima dos contadores, sem a palavra Privado.
+export const profile = (els, handle, android = false) => {
   const labels = els.map((e) => e.label?.trim() ?? '')
   const button = (name) => els.some((e, i) => e.role === 'button' && labels[i] === name)
-  const own = button('Mudar de conta') ||
-    ((button('Editar') || button('Editar perfil')) && button('Menu') && labels.includes('Privado'))
+  const editable = button('Editar') || button('Editar perfil')
+  const own = button('Mudar de conta') || (editable && (android || (button('Menu') && labels.includes('Privado'))))
   const onProfile = own && !labels.includes('feedcells') && !labels.includes('Adicionar conta')
   // Abaixo dos contadores pode haver outro @ na bio ou em uma publicação.
-  const end = labels.findIndex((label) => /,\s*(Seguindo|Seguidores|Curtidas),?$|^(Publicações|Privado|Favoritos|Curtido)$/i.test(label))
+  const counters = android ? /^(?:[\d.,]+\s*(?:mil|mi|k|m)?,?\s*)?(?:Seguindo|Seguidores|Curtidas)$/i
+    : /,\s*(Seguindo|Seguidores|Curtidas),?$|^(Publicações|Privado|Favoritos|Curtido)$/i
+  const end = labels.findIndex((label) => counters.test(label))
   const names = labels.slice(0, end < 0 ? labels.length : end).filter((label, i) =>
     ['text', 'button'].includes(els[i].role) && /^@[a-z0-9._]{2,24}$/i.test(label))
   const expected = '@' + handle
   const found = names.length === 1 ? names[0].toLowerCase() : undefined
   if (!onProfile) {
     const message = found === expected && !labels.includes('feedcells')
-      ? `Li ${expected}, mas a tela não confirmou o perfil. Não encontrei “Mudar de conta” nem os controles “Editar”, “Menu” e “Privado” juntos.`
+      ? `Li ${expected}, mas a tela não confirmou o perfil. ${android ? 'Não encontrei o botão “Editar”.'
+        : 'Não encontrei “Mudar de conta” nem os controles “Editar”, “Menu” e “Privado” juntos.'}`
       : `Abra o perfil de ${expected} no TikTok antes de iniciar.`
     return { onProfile, issue: { kind: 'profile_unconfirmed', message } }
   }

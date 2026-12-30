@@ -23,6 +23,9 @@ importers:
       '@hookform/resolvers':
         specifier: ^7.0.34
         version: 7.0.34(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.21.0))(ajv@8.21.0)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.1))(zod@4.6.7)
+      agent-device:
+        specifier: 0.22.21
+        version: 0.22.21
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -908,6 +911,16 @@ packages:
 
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
+
+  agent-device@0.22.21:
+    resolution: {integrity: sha512-FHgpeqshFnkWhJoZuWWzNHBQEYpwTMXwvhMnL75fOKPolZicTZnstkhr6j5uQs0ceyE6qEvzV0M5l9zFQoK+/A==}
+    engines: {node: '>=22.12'}
+    hasBin: true
+    peerDependencies:
+      ai: ^6.0.0 || ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
 
   ajv-formats@2.1.1:
     resolution: {integrity: sha512-Wx0Kx52hxE7C18hkMEggYlEifqWZtYaRgouJor+WMdPnQyEK13vgEWyVNup7SoeeoLMsr4kf5h6dOW11I15MUA==}
@@ -2871,6 +2884,8 @@ snapshots:
       vite: 8.4.6(@types/node@26.6.12)(jiti@2.7.0)
 
   '@vitest/spy@5.1.2': {}
+
+  agent-device@0.22.21: {}
 
   ajv-formats@2.1.1(ajv@8.21.0):
     optionalDependencies:

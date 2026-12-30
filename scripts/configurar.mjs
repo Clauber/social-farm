@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline/promises'
 const { env, latestBatch } = await import('../src/server/iphone-runner.ts')
 const { agentDrivers } = await import('../src/server/iphone-agents.ts')
 const { agentIds, agents } = await import('../src/lib/agent.ts')
+const { listDevices } = await import('../src/server/store.ts')
 
 // Uma das duas basta. `pnpm configurar claude` ou `pnpm configurar gpt` prepara a escolhida.
 const agentSetups = {
@@ -14,6 +15,7 @@ const agentSetups = {
   claude: { cli: 'Claude Code', install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude auth login' },
 }
 const IPH_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/HyunSeob/iphone-cli/main/install.sh | sh'
+const ADB_INSTALL = 'brew install --cask android-platform-tools'
 const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
 // O mesmo PATH da fila: se funciona aqui, funciona no painel.
@@ -58,6 +60,11 @@ const phoneReady = () => {
   return (JSON.parse(stdout).devices ?? []).some((device) => device.ready)
 }
 
+const androidReady = () => {
+  const { ok: listed, stdout } = read('adb', ['devices'])
+  return listed && stdout.split('\n').slice(1).some((line) => /\tdevice$/.test(line.trim()))
+}
+
 const agentReady = (id) => read(agentDrivers[id].command, agentDrivers[id].status).ok
 
 const agentSteps = (id) => {
@@ -87,14 +94,9 @@ const ensureAll = async (steps) => {
 
 const setupOf = (id) => `pnpm configurar ${agents[id].setup}`
 
-/** Confere a IA pedida. Sem pedido, basta uma conectada; se não houver nenhuma, a pessoa escolhe. */
-const ensureAgent = async (wanted) => {
-  if (wanted) {
-    const id = agentIds.find((option) => agents[option].setup === wanted.toLowerCase())
-    if (id) return ensureAll(agentSteps(id))
-    console.log(`✗ Não conheço "${wanted}". Use ${agentIds.map(setupOf).join(' ou ')}.`)
-    return false
-  }
+/** Sem pedido no comando, basta uma IA conectada; se não houver nenhuma, a pessoa escolhe. */
+const ensureAgents = async (wanted) => {
+  if (wanted.length > 0) return ensureAll(wanted.flatMap(agentSteps))
   const ready = agentIds.filter(agentReady)
   if (ready.length > 0) {
     for (const id of ready) ok(`${agents[id].name} conectado à sua conta`)
@@ -110,7 +112,7 @@ const ensureAgent = async (wanted) => {
   return false
 }
 
-const phoneSteps = [
+const iphoneSteps = [
   {
     check: () => read('iph', ['--version']).ok,
     ready: 'iPhone CLI (iph) instalado',
@@ -127,21 +129,65 @@ const phoneSteps = [
   },
 ]
 
+const androidSteps = [
+  {
+    check: () => read('adb', ['--version']).ok,
+    ready: 'adb instalado',
+    problem: 'O adb, que conversa com o Android, não está instalado.',
+    command: ADB_INSTALL,
+    question: 'Instalar agora pelo Homebrew?',
+  },
+  {
+    check: androidReady,
+    ready: 'Android pronto',
+    problem: 'Nenhum Android pronto. Em Configurações → Sobre o telefone, toque 7 vezes em Número da versão. Depois ative a Depuração USB em Opções do desenvolvedor, conecte o cabo e toque em Permitir.',
+    command: 'adb wait-for-usb-device',
+    question: 'Esperar o Android conectar?',
+  },
+]
+
+const phoneSteps = { iphone: iphoneSteps, android: androidSteps }
+
+/** O que o comando pediu: IAs, aparelhos ou os dois, em qualquer ordem. */
+const readRequest = () => {
+  const asked = [...new Set(process.argv.slice(2).map((value) => value.toLowerCase()))]
+  const agentOf = (value) => agentIds.find((id) => agents[id].setup === value)
+  const isSystem = (value) => Object.hasOwn(phoneSteps, value)
+  const unknown = asked.find((value) => !agentOf(value) && !isSystem(value))
+  if (unknown) {
+    const options = [...agentIds.map((id) => agents[id].setup), ...Object.keys(phoneSteps)]
+    console.log(`✗ Não conheço "${unknown}". Depois de pnpm configurar, use ${options.join(', ')}.`)
+    return null
+  }
+  return { agents: asked.map(agentOf).filter(Boolean), systems: asked.filter(isSystem) }
+}
+
+/** Sem pedido no comando: a pessoa escolhe na hora ou, sem terminal, valem os aparelhos que já estão no painel. */
+const chooseSystems = async () => {
+  if (!interactive) return [...new Set(listDevices().map(({ system }) => system === 'ios' ? 'iphone' : 'android'))]
+  const answer = await ask('Qual celular você vai usar? 1 iPhone, 2 Android, 3 os dois [1]')
+  return { 2: ['android'], 3: ['iphone', 'android'] }[answer] ?? ['iphone']
+}
+
 const main = async () => {
   if (process.platform !== 'darwin') {
     console.log('✗ O painel só funciona no macOS.')
     return false
   }
-  // O preparo do iPhone envia gestos e atrapalharia uma sessão em andamento.
+  // O preparo do aparelho envia gestos e atrapalharia uma sessão em andamento.
   if (latestBatch()?.active) {
-    console.log('✗ Há uma fila rodando no iPhone. Espere terminar ou pare a fila no painel.')
+    console.log('✗ Há uma fila rodando no celular. Espere terminar ou pare a fila no painel.')
     return false
   }
-  return (await ensureAgent(process.argv[2])) && ensureAll(phoneSteps)
+  const asked = readRequest()
+  if (!asked) return false
+  if (!(await ensureAgents(asked.agents))) return false
+  const systems = asked.systems.length > 0 ? asked.systems : await chooseSystems()
+  return ensureAll(systems.flatMap((system) => phoneSteps[system]))
 }
 
 if (await main()) console.log('\nTudo pronto. Rode "pnpm dev" e abra http://127.0.0.1:4477')
 else {
-  console.log('\nO painel já abre com "pnpm dev". Só as sessões no iPhone dependem destes passos.')
+  console.log('\nO painel já abre com "pnpm dev". Só as sessões no celular dependem destes passos.')
   process.exitCode = 1
 }

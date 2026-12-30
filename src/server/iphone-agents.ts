@@ -2,7 +2,7 @@ import type { AgentId } from '@/lib/agent'
 import { type AgentLogEntry, type ClaudeEvent, claudeLogReader, codexLogEntry } from '@/lib/agent-log'
 
 interface AgentRun {
-  /** Comando que abre a ponte do iPhone, a única ferramenta que a IA recebe. */
+  /** Comando que abre a ponte, a única ferramenta que a IA recebe. */
   bridge: { command: string; args: string[] }
   /** Formato do relatório final. */
   schema: object

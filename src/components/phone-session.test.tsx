@@ -5,13 +5,16 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PhoneQueueProvider } from '@/components/phone-queue'
 import { StartPhoneSession } from '@/components/phone-session'
+import type { Device } from '@/lib/device'
 import { type PhoneAccount, type PhoneBatch, defaultPrompt } from '@/lib/iphone'
 import { renderAt } from '@/test/render-at'
 
+const iphone: Device = { id: 1, name: 'iPhone', system: 'ios', serial: null }
+const galaxy: Device = { id: 2, name: 'Galaxy', system: 'android', serial: 'R5CT' }
 const accounts: PhoneAccount[] = [
-  { id: 1, platform: 'tiktok', handle: 'ana', reason: '', today: 0 },
-  { id: 2, platform: 'instagram', handle: 'bia', reason: 'Aviso recente', today: 0 },
-  { id: 3, platform: 'instagram', handle: 'duda', reason: '', today: 1 },
+  { id: 1, platform: 'tiktok', handle: 'ana', reason: '', today: 0, device: iphone },
+  { id: 2, platform: 'instagram', handle: 'bia', reason: 'Aviso recente', today: 0, device: iphone },
+  { id: 3, platform: 'instagram', handle: 'duda', reason: '', today: 1, device: iphone },
 ]
 const refusal = (error: string): Response => Response.json({ error }, { status: 409 })
 
@@ -21,9 +24,9 @@ const start = vi.fn<(command: unknown) => Response>()
 const check = vi.fn<() => Response>()
 const connections = (codex: string, claude: string): Response => Response.json({ batch: null, agents: { codex, claude } })
 
-const open = async (): Promise<UserEvent> => {
+const open = async (list = accounts): Promise<UserEvent> => {
   const user = userEvent.setup()
-  renderAt(<PhoneQueueProvider><StartPhoneSession accounts={accounts} /></PhoneQueueProvider>, '/aquecimento')
+  renderAt(<PhoneQueueProvider><StartPhoneSession accounts={list} /></PhoneQueueProvider>, '/aquecimento')
   await user.click(screen.getByRole('button', { name: 'Iniciar sessão' }))
   return user
 }
@@ -34,7 +37,7 @@ const fixed = (): HTMLElement => screen.getByRole('checkbox', { name: 'Tempo fix
 const lowerThumb = (): HTMLElement => screen.getByRole('slider', { name: /Mínimo/ })
 const upperThumb = (): HTMLElement => screen.getByRole('slider', { name: /Máximo/ })
 
-describe('sessão no iPhone', () => {
+describe('nova sessão', () => {
   beforeEach(() => {
     batch = null
     start.mockReset().mockImplementation(() => Response.json({ batch: null }))
@@ -56,6 +59,23 @@ describe('sessão no iPhone', () => {
     expect(screen.getByRole('button', { name: 'Iniciar 2 sessões' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Limpar seleção' }))
     expect(screen.getByRole('button', { name: 'Selecione as contas' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('separa as contas por aparelho e deixa rodar só no Android', async () => {
+    const user = await open([
+      ...accounts,
+      { id: 4, platform: 'tiktok', handle: 'lia', reason: '', today: 0, device: galaxy },
+      { id: 5, platform: 'tiktok', handle: 'eva', reason: 'Limite diário', today: 2, device: galaxy },
+      { id: 6, platform: 'tiktok', handle: 'gil', reason: 'Sem aparelho', today: 0, device: null },
+    ])
+    expect(screen.getAllByRole('heading', { level: 3 }).map((title) => title.textContent)).toEqual(['iPhone', 'Galaxy', 'Sem aparelho'])
+    expect(screen.queryByRole('button', { name: 'Usar só Sem aparelho' })).toBeNull()
+    await user.click(account('ana'))
+    await user.click(screen.getByRole('button', { name: 'Usar só Galaxy' }))
+    expect(account('ana')).not.toBeChecked()
+    expect(account('eva')).not.toBeChecked()
+    await user.click(await screen.findByRole('button', { name: 'Iniciar 1 sessão' }))
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ ids: [4] })))
   })
 
   it('roda na ordem em que as contas foram marcadas e fecha ao começar', async () => {
@@ -145,11 +165,11 @@ describe('sessão no iPhone', () => {
   })
 
   it('mostra a recusa do painel e mantém a seleção', async () => {
-    start.mockImplementation(() => refusal('O iPhone já está em uso.'))
+    start.mockImplementation(() => refusal('Já existe uma fila em uso.'))
     const user = await open()
     await user.click(account('ana'))
     await user.click(await screen.findByRole('button', { name: 'Iniciar 1 sessão' }))
-    expect(await screen.findByText('O iPhone já está em uso.')).toBeVisible()
+    expect(await screen.findByText('Já existe uma fila em uso.')).toBeVisible()
     expect(account('ana')).toBeChecked()
   })
 

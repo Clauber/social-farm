@@ -8,7 +8,7 @@ import { PhoneStatus } from '@/components/phone-status'
 import type { PhoneBatch, PhoneJob } from '@/lib/iphone'
 import { renderAt } from '@/test/render-at'
 
-const job = (values: Partial<PhoneJob>): PhoneJob => ({ id: 'a', accountId: 1, platform: 'tiktok', handle: 'bia', minutes: 5, status: 'running', detail: '', ...values })
+const job = (values: Partial<PhoneJob>): PhoneJob => ({ id: 'a', accountId: 1, platform: 'tiktok', handle: 'bia', device: { id: 1, name: 'iPhone', system: 'ios', serial: null }, minutes: 5, status: 'running', detail: '', ...values })
 const batchOf = (...jobs: PhoneJob[]): PhoneBatch => ({
   id: 'fila', created: Date.now(), minutes: 5, agent: 'codex', prompt: 'teste', jobs, stopping: false,
   active: jobs.some(({ status }) => status === 'running' || status === 'retrying' || status === 'queued'),
@@ -47,7 +47,7 @@ describe('andamento da fila', () => {
     batch = batchOf(watching(), job({ id: 'b', accountId: 2, handle: 'duda', status: 'queued' }))
     show()
     expect(await screen.findByText('Ao vivo', {}, { timeout: 4000 })).toBeVisible()
-    expect(screen.getByRole('img', { name: 'Tela do iPhone neste momento' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Tela de iPhone neste momento' })).toBeVisible()
     expect(screen.getByRole('status')).toHaveTextContent('Assistindo a @lia')
     expect(screen.getByText('Navegação').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(statValue('Vídeos vistos')).toBe('2')
@@ -63,9 +63,9 @@ describe('andamento da fila', () => {
     batch = batchOf(watching())
     show()
     expect(await screen.findByText('Conectando à tela…')).toBeVisible()
-    expect(await screen.findByText('Sem imagem do iPhone', {}, { timeout: 6000 })).toBeVisible()
+    expect(await screen.findByText('Sem imagem de iPhone', {}, { timeout: 6000 })).toBeVisible()
     expect(screen.getByRole('status')).toHaveTextContent('Assistindo a @lia')
-    expect(screen.queryByRole('img', { name: /Tela do iPhone/ })).toBeNull()
+    expect(screen.queryByRole('img', { name: /Tela de iPhone/ })).toBeNull()
     log.mockRestore()
   }, 8000)
 

@@ -1,4 +1,4 @@
-import { CheckIcon, FlameIcon, LayoutGridIcon, MenuIcon, PlusIcon } from 'lucide-react'
+import { ArrowUpRightIcon, CheckIcon, FlameIcon, LayoutGridIcon, MenuIcon, PlusIcon, SmartphoneIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { NewPersona } from '@/components/new-persona'
@@ -13,6 +13,7 @@ import { UpdateButton } from '@/components/update-button'
 import { WarmupRing } from '@/components/warmup-ring'
 import mark from '@/icon.svg'
 import { cn } from '@/lib/utils'
+import courseIcon from '@/saas-do-zero-a-escala.png'
 import type { NavPersona, Navigation } from '@/server/navigation'
 
 const summarize = ({ paused, warmup }: NavPersona): string =>
@@ -76,6 +77,30 @@ const Brand = (): ReactNode => (
   </Link>
 )
 
+const course = {
+  title: 'SaaS do Zero à Escala',
+  highlight: '883 alunos · 44 aulas',
+  href: 'https://gabrielbuzzi.com/aplicativos?utm_source=social_farm&utm_medium=referral&utm_campaign=saas_do_zero_a_escala&utm_content=app',
+}
+
+const CoursePromo = (): ReactNode => (
+  <SidebarMenuButton
+    className="h-auto gap-2.5 rounded-xl bg-muted/70 p-3 text-foreground md:h-auto"
+    tooltip={`${course.title} · ${course.highlight}`}
+    render={<a href={course.href} target="_blank" rel="noopener noreferrer" />}
+  >
+    <img src={courseIcon} width="40" height="40" alt="" className="shrink-0" />
+    <span className="grid gap-0.5 leading-tight">
+      <span className="font-bold whitespace-normal">{course.title}</span>
+      <span className="text-[13px] font-normal whitespace-normal text-muted-foreground">{course.highlight}</span>
+      <span className="mt-1 flex items-center gap-1 text-[13px] text-accent-foreground">
+        Conhecer o curso <ArrowUpRightIcon aria-hidden className="size-3.5!" />
+        <span className="sr-only">(abre em nova aba)</span>
+      </span>
+    </span>
+  </SidebarMenuButton>
+)
+
 interface AppSidebarProps {
   navigation: Navigation
 }
@@ -86,6 +111,7 @@ export const AppSidebar = ({ navigation: { personas, pendingToday } }: AppSideba
   const pages = [
     { href: '/', label: 'Visão geral', Icon: LayoutGridIcon, badge: null },
     { href: '/aquecimento', label: 'Aquecimento', Icon: FlameIcon, badge: describePending(pendingToday) },
+    { href: '/aparelhos', label: 'Aparelhos', Icon: SmartphoneIcon, badge: null },
   ]
   return (
     <>
@@ -139,7 +165,10 @@ export const AppSidebar = ({ navigation: { personas, pendingToday } }: AppSideba
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="border-t border-sidebar-border px-3 py-2"><UpdateButton /></SidebarFooter>
+        <SidebarFooter className="shrink-0 border-t border-sidebar-border px-3 pt-3 pb-2">
+          <CoursePromo />
+          <UpdateButton />
+        </SidebarFooter>
         <SidebarRail />
       </Sidebar>
     </>

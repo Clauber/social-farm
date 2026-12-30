@@ -1,4 +1,4 @@
-/** As IAs que podem conduzir uma sessão no iPhone. `setup` é a palavra que `pnpm configurar` aceita. */
+/** As IAs que podem conduzir uma sessão. `setup` é a palavra que `pnpm configurar` aceita. */
 export const agents = {
   codex: { name: 'GPT', setup: 'gpt' },
   claude: { name: 'Claude', setup: 'claude' },

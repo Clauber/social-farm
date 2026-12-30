@@ -62,7 +62,7 @@ interface PhoneQueueProviderProps {
   children: ReactNode
 }
 
-/** Acompanha a fila do iPhone: de 2 em 2 segundos enquanto roda, de 15 em 15 quando está parada. */
+/** Acompanha a fila: de 2 em 2 segundos enquanto roda, de 15 em 15 quando está parada. */
 export const PhoneQueueProvider = ({ children }: PhoneQueueProviderProps): ReactNode => {
   const { revalidate } = useRevalidator()
   const [batch, setBatch] = useState<PhoneBatch | null>(null)

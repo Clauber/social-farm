@@ -37,6 +37,17 @@ describe('barra lateral', () => {
     vi.stubGlobal('fetch', async () => Response.json({ ok: true, value: { changes: [], blocked: null, error: null } }))
   })
 
+  it('mostra os totais de alunos e aulas e abre o curso em outra aba mesmo sem personas', () => {
+    show('/', { personas: [], pendingToday: 0 })
+    const course = screen.getByRole<HTMLAnchorElement>('link', { name: /SaaS do Zero à Escala/ })
+    const url = new URL(course.href)
+    expect(course).toHaveTextContent(/\d+ alunos · \d+ aulas/)
+    expect(url.origin + url.pathname).toBe('https://gabrielbuzzi.com/aplicativos')
+    expect(url.searchParams.get('utm_content')).toBe('app')
+    expect(course).toHaveAttribute('target', '_blank')
+    expect(course).toHaveAttribute('rel', expect.stringContaining('noreferrer'))
+  })
+
   it('resume a situação de cada persona', () => {
     show('/')
     expect(persona('Ana')).toHaveTextContent('Aquecendo, 4 de 7 dias')

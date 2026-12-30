@@ -28,6 +28,7 @@ export const accountReferenceSchema = z.discriminatedUnion('platform', [
   z.object({ platform: z.literal('instagram'), handle: instagramHandleSchema }),
 ], { error: 'Escolha TikTok ou Instagram.' })
 
-export const newAccountSchema = z.object({ personaId: idSchema }).and(accountReferenceSchema)
+/** Sem aparelho informado, a conta fica no único cadastrado. */
+export const newAccountSchema = z.object({ personaId: idSchema, deviceId: idSchema.optional() }).and(accountReferenceSchema)
 
 export type NewAccountInput = z.input<typeof newAccountSchema>

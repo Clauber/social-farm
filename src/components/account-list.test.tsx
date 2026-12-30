@@ -31,7 +31,7 @@ it('liga o mesmo @ nas duas redes, separa o aquecimento e só sincroniza o TikTo
   const user = userEvent.setup()
   renderAt(
     <TooltipProvider>
-      <SyncProvider staleAccountIds={[]}><AccountList personaId={personaId} accounts={store.listAccounts()} /></SyncProvider>
+      <SyncProvider staleAccountIds={[]}><AccountList personaId={personaId} accounts={store.listAccounts()} devices={store.listDevices()} /></SyncProvider>
     </TooltipProvider>,
   )
   await user.click(screen.getByRole('button', { name: 'Ligar conta' }))

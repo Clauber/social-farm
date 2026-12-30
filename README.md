@@ -8,7 +8,7 @@
 <p align="center">
   <strong><a href="#começar">Instalar</a></strong> ·
   <a href="#primeiro-aquecimento">Aquecer</a> ·
-  <a href="#sessões-no-iphone">iPhone</a> ·
+  <a href="#sessões-no-celular">iPhone e Android</a> ·
   <a href="#dúvidas-frequentes">Dúvidas</a>
 </p>
 
@@ -18,14 +18,21 @@
 
 Na Social Farm, uma **persona** reúne os perfis de um criador. A Lia tem um único cadastro, mesmo que publique nas duas redes.
 
-- Em **Aquecimento**, você registra o tempo de uso e os avisos de cada conta ou inicia uma sessão com o GPT ou o Claude no iPhone.
+- Em **Aquecimento**, você registra o tempo de uso e os avisos de cada conta ou inicia uma sessão com o GPT ou o Claude no iPhone ou no Android.
+- Em **Aparelhos**, você cadastra os celulares e escolhe quais contas rodam em cada um.
 - Em **Visão geral**, você acompanha os seguidores e o desempenho dos vídeos de perfis públicos do TikTok.
 
 Você cria as contas e publica os vídeos nos próprios aplicativos. [Veja como criar seus perfis](https://gabrielbuzzi.com/farm/presente/).
 
+> **Quer atrair clientes para o seu SaaS com vídeos?**
+>
+> Gabriel Buzzi ensina a combinar conteúdo orgânico, vídeos de criadores (UGC) e anúncios para divulgar seu produto.
+>
+> [Conheça o curso **SaaS do Zero à Escala**](https://gabrielbuzzi.com/aplicativos?utm_source=social_farm&utm_medium=referral&utm_campaign=saas_do_zero_a_escala&utm_content=readme) · 883 alunos · 44 aulas
+
 ## Começar
 
-O painel roda no **Mac**, sem cadastro. O iPhone e a IA são opcionais.
+O painel roda no **Mac**, sem cadastro. O celular e a IA são opcionais.
 
 ### 1. Confira o que está instalado
 
@@ -100,36 +107,40 @@ No exemplo, os **12 minutos no Instagram** da Lia são contados separadamente do
   <img src="docs/imagens/aquecimento.png" alt="Tela de Aquecimento com dados fictícios. Lia tem 1 dia de uso no Instagram e 3 no TikTok. Cada conta tem seu próprio botão Registrar.">
 </picture>
 
-## Sessões no iPhone
+## Sessões no celular
 
-Para automatizar o aquecimento, você precisa de uma conta no GPT, usado pelo [Codex](https://github.com/openai/codex), ou no Claude, usado pelo [Claude Code](https://code.claude.com/docs), e de um iPhone em português com **iOS 27 ou mais recente**. Deixe as contas conectadas nos aplicativos que vai usar.
+Para automatizar o aquecimento, você precisa de uma conta no GPT, usado pelo [Codex](https://github.com/openai/codex), ou no Claude, usado pelo [Claude Code](https://code.claude.com/docs), e de um celular em português: um iPhone com **iOS 27 ou mais recente** ou um Android. Deixe as contas conectadas nos aplicativos que vai usar.
 
 A IA escolhida pode assistir a vídeos e curtir até cinco por conta. **Comentários exigem sua aprovação** em até 45 segundos. Sem resposta, a sugestão expira.
 
 > TikTok e Instagram podem restringir contas que usam automação. Leia as regras de cada rede. Durante a sessão, a IA escolhida envia à OpenAI (GPT) ou à Anthropic (Claude) o perfil da persona, as instruções e as leituras e capturas de tela do aplicativo.
 
-Conecte o iPhone por cabo, desbloqueie a tela e abra outra aba do Terminal.
+Conecte o celular por cabo, desbloqueie a tela e abra outra aba do Terminal. O assistente pergunta qual celular você vai usar.
 
 ```bash
 cd ~/social-farm
 pnpm configurar
 ```
 
-1. Escolha **GPT** ou **Claude**. Confirme a instalação dele e do [iPhone CLI](https://github.com/HyunSeob/iphone-cli) se estiverem faltando e entre na sua conta quando o navegador abrir. Para conectar a outra IA depois, rode `pnpm configurar gpt` ou `pnpm configurar claude`.
-2. Quando o iPhone pedir, toque em **Confiar**, digite o código e ative o **Modo de Desenvolvedor**. Se o assistente parar, siga a instrução na tela e repita `pnpm configurar` até aparecer **Tudo pronto**.
-3. No painel, abra **Aquecimento → Iniciar sessão**. Selecione uma conta, escolha **GPT** ou **Claude** em **Quem conduz a sessão**, ajuste **Minutos por conta** e descreva o tema em **Prompt de conteúdo**.
-4. Clique em **Iniciar 1 sessão**. Deixe o iPhone desbloqueado e acompanhe a sessão pelo painel.
+1. Escolha **GPT** ou **Claude**. Confirme a instalação do que estiver faltando: a IA e, conforme o celular, o [iPhone CLI](https://github.com/HyunSeob/iphone-cli) ou o [adb](https://developer.android.com/tools/adb?hl=pt-br). Entre na sua conta da IA quando o navegador abrir. Para conectar a outra depois, rode `pnpm configurar gpt` ou `pnpm configurar claude`.
+2. Libere o celular:
+   - **iPhone**: toque em **Confiar**, digite o código e ative o **Modo de Desenvolvedor**.
+   - **Android**: em **Configurações → Sobre o telefone**, toque 7 vezes em **Número da versão**. Depois ative a **Depuração USB** em **Opções do desenvolvedor** e toque em **Permitir**.
+3. Se o assistente parar, siga a instrução na tela e repita `pnpm configurar` até aparecer **Tudo pronto**.
+4. No painel, abra **Aparelhos**. Clique em **Adicionar** no celular conectado e marque as contas que rodam nele. O iPhone já vem cadastrado.
+5. Abra **Aquecimento → Iniciar sessão**. Selecione as contas ou clique em **Usar só este** no aparelho que quer usar. Escolha **GPT** ou **Claude** em **Quem conduz a sessão**, ajuste **Minutos por conta** e descreva o tema em **Prompt de conteúdo**.
+6. Clique em **Iniciar 1 sessão**. Deixe o celular desbloqueado e acompanhe a sessão pelo painel.
 
 <details>
 <summary><strong>Ver exemplo de uma sessão de 10 minutos</strong></summary>
 
 <p align="center">
-  <img src="docs/imagens/sessao-iphone.png" width="512" alt="Conta fictícia da Lia no TikTok selecionada, com o Claude na condução, Tempo fixo de 10 minutos e uma busca sobre aplicativos de estudo sem internet.">
+  <img src="docs/imagens/sessao-celular.png" width="512" alt="Contas fictícias separadas por aparelho, iPhone e Galaxy. A conta do Téo no TikTok está selecionada no Galaxy, com o Claude na condução e Tempo fixo de 10 minutos.">
 </p>
 
 </details>
 
-Se você selecionar várias contas, a Farm segue a ordem de seleção, uma por vez. A fila continua mesmo se você fechar a aba ou o Terminal. Para interromper, clique em **Parar fila**. Veja [como resolver falhas e retomar a sessão](docs/iphone.md).
+Se você selecionar várias contas, a Farm segue a ordem de seleção, uma por vez. A fila continua mesmo se você fechar a aba ou o Terminal. Para interromper, clique em **Parar fila**. Veja [como resolver falhas e retomar a sessão](docs/iphone.md) e [o que muda no Android](docs/android.md).
 
 ## Dúvidas frequentes
 
@@ -185,13 +196,20 @@ Ao abrir o painel, a Farm consulta as contas de personas ativas se já passaram 
 
 </details>
 
+<details>
+<summary><strong>Como mudo uma conta de aparelho?</strong></summary>
+
+Abra **Aparelhos** e edite o celular, ou abra a persona e escolha o aparelho embaixo da conta. Faça isso antes de iniciar a fila: uma fila já iniciada continua no aparelho em que começou.
+
+</details>
+
 ## Privacidade
 
 O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do GPT e do Claude.
 
-Fora das [sessões no iPhone](#sessões-no-iphone), a Farm acessa o TikTok para ler perfis públicos e o GitHub para procurar atualizações do painel, baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
+Fora das [sessões no celular](#sessões-no-celular), a Farm acessa o TikTok para ler perfis públicos e o GitHub para procurar atualizações do painel, baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
 
-**Para fazer uma cópia de segurança**, pare a fila do iPhone, encerre o painel e copie a pasta `data/` inteira para um local seguro. Ela guarda as personas, fotos, métricas e o histórico. O Git ignora essa pasta.
+**Para fazer uma cópia de segurança**, pare a fila de sessões, encerre o painel e copie a pasta `data/` inteira para um local seguro. Ela guarda as personas, fotos, métricas e o histórico. O Git ignora essa pasta.
 
 ## Desenvolvimento
 

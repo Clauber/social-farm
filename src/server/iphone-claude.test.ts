@@ -74,6 +74,8 @@ it('conclui e registra a sessão, com a ponte como única ferramenta', async () 
   expect(after(args, '--allowedTools')).toBe('mcp__ugc')
   expect(args).toContain('--strict-mcp-config')
   expect(args.join(' ')).not.toContain('skip-permissions')
+  // A ponte precisa saber qual aparelho controlar.
+  expect(JSON.parse(after(args, '--mcp-config')!).mcpServers.ugc.args.slice(-3)).toEqual(['tiktok', 'ios', ''])
   expect(JSON.parse(readFileSync(file(batch, 'codex.jsonl'), 'utf8').trim()).text).toBe('assistir(9) → @bia · faltam 0 s')
   expect(existsSync(file(batch, 'claude.pid'))).toBe(false)
 })
