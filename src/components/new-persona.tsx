@@ -35,15 +35,17 @@ const NewPersonaForm = ({ onCreated }: NewPersonaFormProps): ReactNode => {
 
 interface NewPersonaProps {
   trigger?: ReactElement
+  onCreated?: () => void
 }
 
-export const NewPersona = ({ trigger = <Button><PlusIcon data-icon="inline-start" />Nova persona</Button> }: NewPersonaProps): ReactNode => {
+export const NewPersona = ({ trigger = <Button><PlusIcon data-icon="inline-start" />Nova persona</Button>, onCreated }: NewPersonaProps): ReactNode => {
   const navigate = useNavigate()
   return (
     <FormDialog title="Nova persona" trigger={trigger}>
       {(close) => (
         <NewPersonaForm onCreated={(id) => {
           close()
+          onCreated?.()
           void navigate(`/personas/${id}`)
         }} />
       )}

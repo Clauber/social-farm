@@ -76,9 +76,16 @@ export const PhoneStatus = ({ warmups }: PhoneStatusProps): ReactNode => {
   const warmupOf = ({ accountId }: PhoneJob): WarmupOverview | undefined => warmups.find(({ account }) => account.id === accountId)
   return (
     <Card>
-      <CardHeader>
-        <CardTitle><h2 className="tabular-nums">{active ? 'Fila do iPhone' : 'Última execução no iPhone'} · {completed} de {batch.jobs.length} concluídas</h2></CardTitle>
-        <CardAction className="flex items-center gap-3">
+      <CardHeader className="flex flex-wrap justify-between gap-3">
+        <CardTitle>
+          <h2 className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {active ? 'Fila do iPhone' : 'Última execução no iPhone'}
+            <span className="font-sans text-sm font-semibold tracking-normal text-muted-foreground tabular-nums">
+              {completed} de {batch.jobs.length} {batch.jobs.length === 1 ? 'concluída' : 'concluídas'}
+            </span>
+          </h2>
+        </CardTitle>
+        <CardAction className="flex flex-wrap items-center gap-3">
           {active ? (
             <Button variant="destructive" disabled={busy || offline || batch.stopping} onClick={() => void send({ action: 'stop', id: batch.id })}>
               <SquareIcon data-icon="inline-start" />{batch.stopping ? 'Interrompendo…' : 'Parar fila'}

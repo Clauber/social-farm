@@ -41,9 +41,9 @@ interface DialogFormProps<Values extends FieldValues> {
 export const DialogForm = <Values extends FieldValues>({ form, submitLabel, disabled = false, children }: DialogFormProps<Values>): ReactNode => {
   const { errors } = useFormState({ control: form.control })
   return (
-    <form onSubmit={form.onSubmit} noValidate className="grid gap-4">
+    <form onSubmit={form.onSubmit} noValidate className="grid min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] gap-5">
       {/* A folga em volta deixa caber o anel de foco e a área de toque dos campos sem criar barra de rolagem. */}
-      <FieldGroup className="-mx-4 -my-2 max-h-[calc(100dvh-12rem)] w-auto overflow-y-auto px-4 py-2">
+      <FieldGroup className="-mx-4 -my-2 w-auto overflow-y-auto px-4 py-2">
         {children}
         <FieldError errors={[errors.root]} />
       </FieldGroup>

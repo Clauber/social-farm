@@ -41,7 +41,7 @@ interface PersonaActionsProps {
 export const PersonaActions = ({ persona }: PersonaActionsProps): ReactNode => {
   const navigate = useNavigate()
   return (
-    <div className="flex flex-col gap-2 @xl/main:flex-row">
+    <div className="flex gap-1 @xl/main:gap-2">
       <FormDialog title="Editar persona" trigger={<IconButton label="Editar persona"><PencilIcon /></IconButton>}>
         {(close) => <EditPersonaForm persona={persona} onSaved={close} />}
       </FormDialog>

@@ -1,4 +1,4 @@
-import { FlameIcon } from 'lucide-react'
+import { CalendarClockIcon, CircleCheckIcon, ClockIcon, FlameIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useLoaderData } from 'react-router'
 import { Page } from '@/components/page'
@@ -22,7 +22,7 @@ export const WarmupPage = (): ReactNode => {
   if (warmups.length === 0) {
     return (
       <Page title={TITLE} actions={<EditWarmupRule rule={rule} />}>
-        <Empty className="border">
+        <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon"><FlameIcon /></EmptyMedia>
             <EmptyTitle>Ligue uma conta do TikTok ou do Instagram a uma persona para acompanhar o aquecimento.</EmptyTitle>
@@ -38,15 +38,19 @@ export const WarmupPage = (): ReactNode => {
   const sessions = active.flatMap((warmup) => warmup.sessions)
   return (
     <PhoneQueueProvider>
-      <Page title={TITLE} actions={<><EditWarmupRule rule={rule} /><StartPhoneSession accounts={phoneAccounts} /></>}>
-        <StatGroup>
-          <StatCard label="Falta aquecer hoje" value={formatCount(pendingToday)} />
-          <StatCard label={active.length === 1 ? 'Conta aquecida' : 'Contas aquecidas'} value={`${warm} de ${active.length}`} />
-          <StatCard label="Aquecimentos feitos" value={formatCount(sessions.length)} />
-          <StatCard label="Tempo somado" value={formatMinutes(totalWarmup(sessions).minutes)} />
+      <Page
+        title={TITLE}
+        actions={<><EditWarmupRule rule={rule} /><StartPhoneSession accounts={phoneAccounts} /></>}
+      >
+        <StatGroup overview>
+          <StatCard icon={CalendarClockIcon} label="Falta aquecer hoje" value={formatCount(pendingToday)} />
+          <StatCard icon={FlameIcon} label={active.length === 1 ? 'Conta aquecida' : 'Contas aquecidas'} value={`${warm} de ${active.length}`} />
+          <StatCard icon={CircleCheckIcon} label="Aquecimentos" value={formatCount(sessions.length)} />
+          <StatCard icon={ClockIcon} label="Tempo somado" value={formatMinutes(totalWarmup(sessions).minutes)} />
         </StatGroup>
         <PhoneStatus warmups={warmups} />
         <section aria-label="Contas">
+          <h2 className="section-title mb-4">Contas</h2>
           <Card className="py-0">
             <ul className="divide-y">{warmups.map((warmup) => <WarmupRow key={warmup.account.id} warmup={warmup} rule={rule} />)}</ul>
           </Card>

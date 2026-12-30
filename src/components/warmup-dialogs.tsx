@@ -8,7 +8,6 @@ import { useActionForm } from '@/components/form/use-action-form'
 import { IconButton } from '@/components/icon-button'
 import { Button } from '@/components/ui/button'
 import { toDateTimeInput } from '@/lib/dates'
-import { accountLabel } from '@/lib/format'
 import { type Platform, platforms } from '@/lib/platform'
 import type { Account, WarmupSession } from '@/lib/types'
 import { type SaveWarmupInput, saveWarmupSchema } from '@/schemas/warmup'
@@ -55,7 +54,7 @@ const WarmupForm = ({ accountId, platform, session, onSaved }: WarmupFormProps):
   })
   return (
     <DialogForm form={form} submitLabel={session ? 'Salvar' : 'Registrar aquecimento'}>
-      <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3 sm:grid-cols-[3fr_2fr]">
+      <div className="grid gap-3 @xs/field-group:grid-cols-[minmax(0,1fr)_6rem] @sm/field-group:grid-cols-[3fr_2fr]">
         <TextField control={form.control} name="startedAt" label="Começou em" type="datetime-local" />
         <TextField control={form.control} name="minutes" label="Duração (min)" type="number" min={1} autoFocus />
       </div>
@@ -78,7 +77,7 @@ interface RegisterWarmupProps {
 
 export const RegisterWarmup = ({ account, variant = 'default' }: RegisterWarmupProps): ReactNode => (
   <FormDialog
-    title={`Aquecimento · ${accountLabel(account)}`}
+    title={`Aquecimento de @${account.handle} no ${platforms[account.platform].name}`}
     trigger={<Button variant={variant} aria-label={`Registrar aquecimento de @${account.handle} no ${platforms[account.platform].name}`}><PlusIcon data-icon="inline-start" />Registrar</Button>}
   >
     {(close) => <WarmupForm accountId={account.id} platform={account.platform} onSaved={close} />}
