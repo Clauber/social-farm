@@ -7,8 +7,8 @@ Painel local, sem deploy e sem login. Veja o README para o funcionamento.
 1. Confira o Node 24 ou mais novo e rode `pnpm install`.
 2. Rode `pnpm configurar`. Sem terminal interativo, ele só mostra o primeiro item que falta e o comando. Peça a confirmação do usuário antes de instalar algo, rode o comando e repita até aparecer "Tudo pronto".
 3. `codex login` abre o navegador e quem entra na conta é o usuário. Nunca peça senha, token ou chave no chat.
-4. No iPhone, quem toca em Confiar, digita o código e liga o Modo de Desenvolvedor é o usuário. `iph doctor` devolve em `checks[].user_action` o que falta fazer.
-5. Rode `pnpm dev` e abra http://127.0.0.1:4477. Os passos 2 a 4 só são necessários para as sessões no iPhone.
+4. `pnpm configurar iphone` ou `pnpm configurar android` confere um celular específico. No iPhone, quem toca em Confiar, digita o código e liga o Modo de Desenvolvedor é o usuário. `iph doctor` devolve em `checks[].user_action` o que falta fazer. No Android, quem ativa a Depuração USB e toca em Permitir também é o usuário.
+5. Rode `pnpm dev` e abra http://127.0.0.1:4477. Os passos 2 a 4 só são necessários para as sessões no celular. Em **Aparelhos**, o usuário marca quais contas rodam em cada celular.
 
 ## Regras do código
 
@@ -24,4 +24,6 @@ Painel local, sem deploy e sem login. Veja o README para o funcionamento.
 - O TikTok responde 429 com muitas leituras seguidas. Não aumente a concorrência nem os limites de `src/server/sync.ts` sem testar com uma conta de mais de 150 vídeos.
 - Mudança de esquema: `CREATE TABLE IF NOT EXISTS` não altera tabelas existentes; acrescente no fim de `MIGRATIONS` em `src/server/db.ts`, copie `data/ugc.db` antes e reinicie o painel (a conexão fica aberta entre recarregamentos).
 - Fila do iPhone: roda em `scripts/iphone-worker.mjs`, um processo solto que abre `src/server/` direto pelo Node, sem o Vite. Nesses módulos, não use `import.meta.env`, `enum` nem import de pasta. Editar a fila só vale para a próxima execução ou retomada. Já a ponte (`scripts/iphone-session.mjs` e o que ela importa) é recarregada a cada tentativa: com a fila ativa, teste numa cópia e troque os arquivos prontos. Não rode `iph doctor` nem `iph setup` com a fila ativa: eles enviam gestos ao iPhone.
+- Aparelhos: a fila e a ponte só conhecem os comandos do `iph`. No Android, quem responde é `scripts/android.mjs`, com o mesmo JSON. Trate diferenças de rótulo do app em `scripts/android-tree.mjs`, com um caso em `src/server/android-tree.test.ts`, e não na ponte. `src/server/device-command.ts` e `src/lib/device.ts` são abertos pela ponte sem o Vite: não importe valores com `@/` neles.
+- `agent-device` tem versão fixa no `package.json`. Ao atualizar, repita `read`, `tap`, `type` com acentos e `close` em um emulador.
 - Aquecimento: a regra está em `src/lib/warmup.ts`. Depois de aquecer uma conta, registre em `POST /api/aquecimentos` (exemplo em `docs/iphone.md`) só o que foi de fato feito, com avisos do TikTok.

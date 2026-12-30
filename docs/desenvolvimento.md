@@ -7,7 +7,7 @@ A tela é React com [Vite](https://vite.dev) e React Router. O servidor é Hono 
 | Pasta | O que tem |
 | --- | --- |
 | `src/pages/`, `src/components/` | Tela. Os endereços e o que cada um carrega ficam em `src/router.tsx` |
-| `src/server/` | Banco, TikTok, arquivos e fila do iPhone. Só o Node abre estes arquivos |
+| `src/server/` | Banco, TikTok, arquivos, aparelhos e fila de sessões. Só o Node abre estes arquivos |
 | `src/lib/`, `src/schemas/` | Funções puras e regras que os dois lados usam |
 
 - **Ler**: cada página busca os próprios dados em `/api/telas/…`, montados em `src/server/screens.ts`.
@@ -30,13 +30,25 @@ Os formulários usam React Hook Form e as regras são do Zod. Cada regra é escr
 | `persona.ts` | Persona nova, edição e fotos |
 | `account.ts` | @ ou link do perfil |
 | `warmup.ts` | Aquecimento registrado na tela ou pela API, e a regra de aquecimento |
-| `iphone.ts` | Sessão no iPhone |
+| `iphone.ts` | Sessão no celular |
+| `device.ts` | Aparelho e as contas dele |
 
 Para criar um formulário:
 
 1. Escreva o esquema em `src/schemas/`.
 2. Crie a ação em `src/server/actions.ts` e acrescente a linha dela em `src/lib/actions.ts`. Comece por `validate(esquema, dados)`. Se só o servidor puder achar o erro, devolva `failure('mensagem', 'campo')` e ele aparece no campo certo.
 3. Monte a tela com `useActionForm`, `DialogForm` e os campos de `src/components/form/`. O exemplo mais curto está em `src/components/account-list.tsx`.
+
+## iPhone e Android
+
+A fila e a ponte (`scripts/iphone-session.mjs`) falam um só vocabulário, o do `iph`. `src/server/device-command.ts` escolhe quem responde: o próprio `iph` ou `scripts/android.mjs`, que devolve o mesmo JSON usando o [agent-device](https://github.com/callstack/agent-device) e o adb. As diferenças de nomes entre os apps do iPhone e do Android ficam em `scripts/android-tree.mjs`.
+
+Para testar os comandos sem abrir uma sessão:
+
+```bash
+adb devices
+node scripts/android.mjs --serial SERIAL read
+```
 
 ## Verificação
 
