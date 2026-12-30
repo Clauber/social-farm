@@ -8,10 +8,11 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { getDb, inTransaction } from '@/server/db'
+import { agentDrivers } from '@/server/iphone-agents'
 import { appendLog, jobFolder } from '@/server/iphone-files'
+import { type AgentId, type AgentProblems, agents } from '@/lib/agent'
 import { startOfDay } from '@/lib/dates'
 import { formatMinutes, pluralize } from '@/lib/format'
-import { codexLogEntry } from '@/lib/codex-log'
 import { platforms } from '@/lib/platform'
 import { listWarmups, type WarmupOverview } from '@/server/warmup-overview'
 import { insertWarmup } from '@/server/store'
@@ -23,7 +24,7 @@ export const env = (): NodeJS.ProcessEnv => ({
   ...process.env,
   PATH: [
     process.env.PATH,
-    // O npm instala o Codex ao lado do Node, seja qual for o gerenciador de versões.
+    // O npm instala o Codex e o Claude Code ao lado do Node, seja qual for o gerenciador de versões.
     path.dirname(process.execPath),
     path.join(homedir(), '.local/bin'),
     '/opt/homebrew/bin',
@@ -81,17 +82,31 @@ export const phoneAccount = ({ account, persona, sessions, assessment }: WarmupO
   return { id: account.id, platform: account.platform, handle: account.handle, reason, today }
 }
 
-export const checkCli = async (): Promise<void> => {
+/** O que falta para usar esta IA no iPhone. Vazio quando está tudo pronto. */
+const agentProblem = async (agent: AgentId): Promise<string> => {
+  const { command, status } = agentDrivers[agent]
+  const { name, setup } = agents[agent]
   try {
-    await run('codex', ['login', 'status'], { env: env(), timeout: 8000 })
+    await run(command, status, { env: env(), timeout: 8000 })
   } catch {
-    throw Error('O Codex não está pronto neste Mac. Rode pnpm configurar na pasta do projeto.')
+    return `O ${name} não está pronto neste Mac. Rode pnpm configurar ${setup} na pasta do projeto.`
   }
   try {
     await run('iph', ['--version'], { env: env(), timeout: 5000 })
   } catch {
-    throw Error('O iPhone CLI (iph) não está instalado neste Mac. Rode pnpm configurar na pasta do projeto.')
+    return 'O iPhone CLI (iph) não está instalado neste Mac. Rode pnpm configurar na pasta do projeto.'
   }
+  return ''
+}
+
+export const checkAgents = async (): Promise<AgentProblems> => {
+  const [codex, claude] = await Promise.all([agentProblem('codex'), agentProblem('claude')])
+  return { codex, claude }
+}
+
+const requireAgent = async (agent: AgentId): Promise<void> => {
+  const problem = await agentProblem(agent)
+  if (problem) throw Error(problem)
 }
 
 const save = (batch: PhoneBatch): void => {
@@ -127,7 +142,7 @@ const isAlive = (pid: number): boolean => {
 }
 
 /** Encerra um processo desta conta, se ele ainda existir, e espera ele sair. */
-const killRecorded = async (job: PhoneJob, name: 'codex.pid' | 'ponte.pid'): Promise<void> => {
+const killRecorded = async (job: PhoneJob, name: `${AgentId}.pid` | 'ponte.pid'): Promise<void> => {
   const file = path.join(folder(job), name)
   if (!existsSync(file)) return
   const pid = Number(readFileSync(file, 'utf8'))
@@ -135,8 +150,8 @@ const killRecorded = async (job: PhoneJob, name: 'codex.pid' | 'ponte.pid'): Pro
     const { stdout } = await run('ps', ['-ww', '-o', 'command=', '-p', String(pid)])
     // A pasta da conta aparece nos argumentos: garante que é o processo desta sessão.
     if (stdout.includes(job.id)) {
-      // Só o Codex é aberto por nós como líder de grupo.
-      process.kill(name === 'codex.pid' ? -pid : pid, 'SIGKILL')
+      // Só a IA é aberta por nós como líder de grupo.
+      process.kill(name === 'ponte.pid' ? pid : -pid, 'SIGKILL')
       for (let i = 0; i < 40 && isAlive(pid); i++) await wait(50)
       if (isAlive(pid)) throw Error('O processo da sessão anterior não encerrou. Tente de novo.')
     }
@@ -147,9 +162,9 @@ const killRecorded = async (job: PhoneJob, name: 'codex.pid' | 'ponte.pid'): Pro
   rmSync(file, { force: true })
 }
 
-/** Se a fila morrer sozinha, o Codex dela pode continuar tocando na tela. */
-const killOrphan = async (job: PhoneJob): Promise<void> => {
-  await killRecorded(job, 'codex.pid')
+/** Se a fila morrer sozinha, a IA dela pode continuar tocando na tela. */
+const killOrphan = async (agent: AgentId, job: PhoneJob): Promise<void> => {
+  await killRecorded(job, `${agent}.pid`)
   await killRecorded(job, 'ponte.pid')
 }
 
@@ -166,7 +181,8 @@ export const latestBatch = (): PhoneBatch | null => {
   const row = db().prepare('SELECT * FROM phone_batches ORDER BY rowid DESC LIMIT 1').get()
   if (!row) return null
   const batch: PhoneBatch = JSON.parse(String(row.payload))
-  // As filas antigas eram do TikTok e usavam uma única duração.
+  // As filas antigas eram do TikTok, rodavam no Codex e usavam uma única duração.
+  batch.agent ??= 'codex'
   for (const job of batch.jobs) {
     job.minutes ??= batch.minutes
     job.platform ??= 'tiktok'
@@ -292,7 +308,7 @@ const recentThread = (job: PhoneJob, previous?: PhoneProgress): string | null =>
   return readFileSync(file, 'utf8').trim() || null
 }
 
-/** Continua a mesma conversa do Codex ou prepara a pasta para começar a conta do zero. */
+/** Continua a mesma conversa com a IA ou prepara a pasta para começar a conta do zero. */
 const prepareJob = (job: PhoneJob): string | null => {
   const file = (name: string): string => path.join(folder(job), name)
   const previous = progress(job)
@@ -315,9 +331,9 @@ const prepareJob = (job: PhoneJob): string | null => {
 const retryable = (detail: string): Error => new Error(detail, { cause: 'retry' })
 /** Sem internet ou sem iPhone, a próxima conta também falharia: espera mais e, se não voltar, para a fila. */
 const offline = (detail: string): Error => new Error(detail, { cause: 'offline' })
-const connectionFailure = /stream disconnected|connection (?:reset|closed|refused|timed out)|network error|error sending request|request timed out|overloaded|high demand|ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|unexpected status 5\d\d\b/i
+const connectionFailure = /stream disconnected|connection (?:reset|closed|refused|timed out)|network error|error sending request|request timed out|overloaded|high demand|ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|unexpected status 5\d\d\b|API Error: 5\d\d\b|unable to connect to API(?!: SSL|: self)|connection error/i
 
-/** Evita abrir o Codex, e gastar tentativas da conta, com o iPhone desconectado ou bloqueado. */
+/** Evita abrir a IA, e gastar tentativas da conta, com o iPhone desconectado ou bloqueado. */
 const checkPhone = async (): Promise<void> => {
   let output = ''
   try {
@@ -334,12 +350,12 @@ const checkPhone = async (): Promise<void> => {
   throw offline(state.error?.message ? `${slow} ${state.error.message}`.slice(0, 500) : slow)
 }
 
-const readReport = (file: string): z.infer<typeof report> => {
+const readReport = (file: string, name: string): z.infer<typeof report> => {
   try {
     return report.parse(JSON.parse(readFileSync(file, 'utf8')))
   } catch (error) {
     console.error('Relatório inválido', error)
-    throw retryable('O Codex terminou sem um relatório válido.')
+    throw retryable(`O ${name} terminou sem um relatório válido.`)
   }
 }
 
@@ -347,59 +363,39 @@ const execute = async (batch: PhoneBatch, job: PhoneJob, about: string): Promise
   const cwd = folder(job)
   const thread = prepareJob(job)
   const bridge = path.resolve(process.cwd(), 'scripts/iphone-session.mjs')
-  const config =
-    'mcp_servers.ugc={command=' +
-    JSON.stringify(process.execPath) +
-    ',args=' +
-    JSON.stringify([bridge, cwd, job.handle, String(job.minutes), job.platform]) +
-    ',required=true,default_tools_approval_mode="approve",tool_timeout_sec=120}'
+  const driver = agentDrivers[batch.agent]
+  const { name } = agents[batch.agent]
+  const pidFile = path.join(cwd, `${batch.agent}.pid`)
   writeFileSync(path.join(cwd, 'lease'), '')
   const { $schema, ...schema } = z.toJSONSchema(report.required())
   writeFileSync(path.join(cwd, 'schema.json'), JSON.stringify(schema))
   const session = new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      'codex',
-      [
-        'exec',
-        ...(thread ? ['resume'] : []),
-        '--ignore-user-config',
-        '--disable',
-        'shell_tool',
-        '--disable',
-        'unified_exec',
-        '--disable',
-        'multi_agent',
-        '--skip-git-repo-check',
-        '--json',
-        '-c',
-        config,
-        '-c',
-        'sandbox_mode="read-only"',
-        '--output-schema',
-        'schema.json',
-        '-o',
-        'result.json',
-        ...(thread ? [thread] : []),
-        '-',
-      ],
-      { cwd, env: env(), detached: true, stdio: ['pipe', 'pipe', 'pipe'] },
-    )
-    if (child.pid) writeFileSync(path.join(cwd, 'codex.pid'), String(child.pid))
+    const args = driver.args({
+      bridge: { command: process.execPath, args: [bridge, cwd, job.handle, String(job.minutes), job.platform] },
+      schema,
+      thread,
+    })
+    const child = spawn(driver.command, args, {
+      cwd, env: { ...env(), ...driver.env }, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    if (child.pid) writeFileSync(pidFile, String(child.pid))
     const deadline = Date.now() + (job.minutes + 6) * 60000
     let failure = ''
     let expired = false
     let stderr = ''
-    let codexError = ''
+    let agentError = ''
+    let outage = false
+    const read = driver.reader()
     createInterface({ input: child.stdout }).on('line', (line) => {
       try {
-        const event = JSON.parse(line)
-        if (event.type === 'thread.started') writeFileSync(path.join(cwd, 'thread'), event.thread_id)
-        const entry = codexLogEntry(event, Date.now())
-        if (!entry) return
-        if (event.type === 'error' || event.type === 'turn.failed') codexError = entry.text
-        appendLog(job.id, entry)
+        const output = read(line, Date.now())
+        if (output.thread) writeFileSync(path.join(cwd, 'thread'), output.thread)
+        if (output.report) writeFileSync(path.join(cwd, 'result.json'), JSON.stringify(output.report))
+        if (output.failure) agentError = output.failure
+        if (output.outage) outage = true
+        for (const entry of output.entries) appendLog(job.id, entry)
       } catch (error) {
-        console.error('Linha do Codex ignorada', line.slice(0, 300), error)
+        console.error(`Linha do ${name} ignorada`, line.slice(0, 300), error)
       }
     })
     child.stderr.on('data', (chunk) => {
@@ -416,7 +412,7 @@ const execute = async (batch: PhoneBatch, job: PhoneJob, about: string): Promise
         else if (existsSync(path.join(cwd, 'stop'))) failure = progress(job)?.issue?.message || 'Execução interrompida.'
         else if (progress(job)?.warning) failure = `Aviso do ${platforms[job.platform].name}. Confira o dispositivo.`
         else if (Date.now() > deadline) {
-          failure = 'Tempo máximo do Codex excedido.'
+          failure = `Tempo máximo do ${name} excedido.`
           expired = true
         }
         if (!failure) return
@@ -433,15 +429,15 @@ const execute = async (batch: PhoneBatch, job: PhoneJob, about: string): Promise
     })
     child.on('close', (code) => {
       clearInterval(timer)
-      rmSync(path.join(cwd, 'codex.pid'), { force: true })
+      rmSync(pidFile, { force: true })
       if (expired) {
         rmSync(path.join(cwd, 'stop'), { force: true })
         reject(retryable(failure))
       } else if (failure || code !== 0) {
-        if (!failure) console.error('Falha no Codex CLI', stderr.slice(-500))
-        const disconnected = !failure && connectionFailure.test(codexError || stderr)
-        const detail = failure || (codexError ? `O Codex parou: ${codexError}` :
-          disconnected ? 'A conexão com o Codex caiu.' : 'O Codex não concluiu. Confira o login e o limite de uso.')
+        if (!failure) console.error(`Falha no ${name}`, stderr.slice(-500))
+        const disconnected = !failure && (outage || connectionFailure.test(agentError || stderr))
+        const detail = failure || (agentError ? `O ${name} parou: ${agentError}` :
+          disconnected ? `A conexão com o ${name} caiu.` : `O ${name} não concluiu. Confira o login e o limite de uso.`)
         reject(disconnected ? offline(detail) : Error(detail))
       } else resolve()
     })
@@ -452,7 +448,7 @@ const execute = async (batch: PhoneBatch, job: PhoneJob, about: string): Promise
     // A ponte tem grupo próprio. Se sobrar no meio de uma espera, grava por cima da nova tentativa.
     await killRecorded(job, 'ponte.pid')
   }
-  const result = readReport(path.join(cwd, 'result.json'))
+  const result = readReport(path.join(cwd, 'result.json'), name)
   const p = progress(job)
   const warning = accountWarning(job, result)
   if (warning || p?.warning) throw Error(warning || p?.warning)
@@ -505,7 +501,7 @@ const currentAccount = (job: PhoneJob): WarmupOverview | undefined =>
       && w.account.handle === job.handle && !phoneAccount(w).reason,
   )
 
-/** Mesmo se o Codex cair depois de escrever o relatório, preserve qualquer aviso do app. */
+/** Mesmo se a IA cair depois de escrever o relatório, preserve qualquer aviso do app. */
 const failedProgress = (job: PhoneJob): PhoneProgress | undefined => {
   const p = withElapsed(job)
   const file = path.join(folder(job), 'result.json')
@@ -570,7 +566,7 @@ const runJob = async (batch: PhoneBatch, job: PhoneJob): Promise<'continue' | 's
       job.failures ??= []
       job.failures.push(failure)
       const cause = error instanceof Error ? error.cause : undefined
-      // Aviso do app, perfil errado, limite do Codex e falhas desconhecidas param a fila inteira.
+      // Aviso do app, perfil errado, limite de uso da IA e falhas desconhecidas param a fila inteira.
       if (existsSync(path.join(folder(job), 'stop')) || p?.warning || p?.issue?.kind === 'profile_mismatch' ||
           (cause !== 'retry' && cause !== 'offline'))
         return 'stop'
@@ -640,7 +636,9 @@ const launch = (batch: PhoneBatch): void => {
 
 /** Continua a última fila: a conta interrompida segue de onde parou, e as que faltavam rodam em seguida. */
 export const resumeBatch = async (id: string): Promise<void> => {
-  await checkCli()
+  const last = latestBatch()
+  if (last) await requireAgent(last.agent)
+  // Lê de novo: a fila pode ter mudado durante a conferência.
   const batch = latestBatch()
   if (!batch || batch.id !== id || !batch.resumable) throw Error('Esta fila não pode ser retomada.')
   for (const job of batch.jobs) {
@@ -650,7 +648,7 @@ export const resumeBatch = async (id: string): Promise<void> => {
     delete job.maxAttempts
     job.detail = ''
     mkdirSync(folder(job), { recursive: true, mode: 0o700 })
-    await killOrphan(job)
+    await killOrphan(batch.agent, job)
   }
   rmSync(stopFile(batch), { force: true })
   for (const job of batch.jobs) if (job.status === 'queued') rmSync(path.join(folder(job), 'stop'), { force: true })
@@ -659,10 +657,12 @@ export const resumeBatch = async (id: string): Promise<void> => {
   launch(batch)
 }
 
-export const startBatch = async (ids: number[], minutes: number, prompt: string, maxMinutes?: number): Promise<PhoneBatch> => {
-  if (!phoneSessionSchema.safeParse({ ids, minutes, maxMinutes, prompt }).success)
+export const startBatch = async (
+  ids: number[], minutes: number, prompt: string, maxMinutes?: number, agent: AgentId = 'codex',
+): Promise<PhoneBatch> => {
+  if (!phoneSessionSchema.safeParse({ ids, minutes, maxMinutes, prompt, agent }).success)
     throw Error('Seleção ou duração inválida.')
-  await checkCli()
+  await requireAgent(agent)
   if (latestBatch()?.active) throw Error('O iPhone já está em uso.')
   const options = listWarmups().warmups.map(phoneAccount)
   const jobs = ids.map((accountId): PhoneJob => {
@@ -677,6 +677,7 @@ export const startBatch = async (ids: number[], minutes: number, prompt: string,
     minutes,
     maxMinutes,
     prompt,
+    agent,
     jobs,
     active: true,
     stopping: false,

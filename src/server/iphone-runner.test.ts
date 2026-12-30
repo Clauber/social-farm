@@ -235,8 +235,9 @@ it('a apresentação da Meta AI não encobre uma restrição na mesma mensagem o
   await expect(startBatch([accountId], 13, 'teste')).rejects.toThrow('Aviso recente')
 })
 
-it('recupera a rede e a duração das filas anteriores ao Instagram', () => {
+it('recupera a rede, a duração e a IA das filas anteriores ao Instagram', () => {
   const old = { active: false, minutes: 4, jobs: [{ handle: 'nina', accountId: 1, status: 'done' }] }
   getDb().prepare('INSERT INTO phone_batches VALUES (?,0,?,?)').run('antiga', 1, JSON.stringify(old))
   expect(latestBatch()?.jobs[0]).toMatchObject({ platform: 'tiktok', minutes: 4 })
+  expect(latestBatch()?.agent).toBe('codex')
 })

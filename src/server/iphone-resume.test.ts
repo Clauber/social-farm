@@ -62,7 +62,7 @@ if(resumed||handle==='julia'){
     await until(({ active }) => expect(active).toBe(false))
     const failed = latestBatch()!
     expect(failed.jobs.map(({ status }) => status)).toEqual(['done', 'failed'])
-    expect(failed.jobs[1]!.detail).toBe('O Codex parou: limite de uso atingido')
+    expect(failed.jobs[1]!.detail).toBe('O GPT parou: limite de uso atingido')
     expect(failed.resumable).toBe(true)
     const elapsed = failed.jobs[1]!.progress!.elapsed!
     expect(elapsed).toBeGreaterThanOrEqual(40)

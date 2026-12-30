@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { agentIds } from '@/lib/agent'
 import { idSchema } from '@/schemas/id'
 import { sessionMinutesSchema } from '@/schemas/warmup'
 
@@ -20,6 +21,8 @@ export const phoneSessionSchema = phoneDurationSchema.safeExtend({
     .max(100, 'Selecione até 100 contas.')
     .refine((ids) => new Set(ids).size === ids.length, 'Selecione cada conta uma vez só.'),
   prompt: z.string().trim().min(1, 'Escreva o que o agente deve buscar.').max(1500, 'Use até 1.500 letras.'),
+  /** Sem escolha explícita, os pedidos antigos continuam no GPT. */
+  agent: z.enum(agentIds, 'Escolha GPT ou Claude.').default('codex'),
 })
 
 /** Pedidos que `POST /api/iphone` aceita. */

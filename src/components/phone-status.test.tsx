@@ -10,7 +10,7 @@ import { renderAt } from '@/test/render-at'
 
 const job = (values: Partial<PhoneJob>): PhoneJob => ({ id: 'a', accountId: 1, platform: 'tiktok', handle: 'bia', minutes: 5, status: 'running', detail: '', ...values })
 const batchOf = (...jobs: PhoneJob[]): PhoneBatch => ({
-  id: 'fila', created: Date.now(), minutes: 5, prompt: 'teste', jobs, stopping: false,
+  id: 'fila', created: Date.now(), minutes: 5, agent: 'codex', prompt: 'teste', jobs, stopping: false,
   active: jobs.some(({ status }) => status === 'running' || status === 'retrying' || status === 'queued'),
 })
 const watching = (): PhoneJob => job({
@@ -92,11 +92,11 @@ describe('andamento da fila', () => {
     log.mockRestore()
   }, 12_000)
 
-  it('abre o log do Codex da conta em andamento', async () => {
+  it('abre o log do agente da conta em andamento', async () => {
     batch = batchOf(watching())
     show()
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Log do Codex' }))
-    expect(within(await screen.findByRole('list', { name: 'Log do Codex' })).getByText('ver() → imagem')).toBeVisible()
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Log do agente' }))
+    expect(within(await screen.findByRole('list', { name: 'Log do agente' })).getByText('ver() → imagem')).toBeVisible()
   })
 
   it('diz onde parou e retoma a fila', async () => {

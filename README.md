@@ -18,14 +18,14 @@
 
 Na Social Farm, uma **persona** reúne os perfis de um criador. A Lia tem um único cadastro, mesmo que publique nas duas redes.
 
-- Em **Aquecimento**, você registra o tempo de uso e os avisos de cada conta ou inicia uma sessão com o Codex no iPhone.
+- Em **Aquecimento**, você registra o tempo de uso e os avisos de cada conta ou inicia uma sessão com o GPT ou o Claude no iPhone.
 - Em **Visão geral**, você acompanha os seguidores e o desempenho dos vídeos de perfis públicos do TikTok.
 
 Você cria as contas e publica os vídeos nos próprios aplicativos. [Veja como criar seus perfis](https://gabrielbuzzi.com/farm/presente/).
 
 ## Começar
 
-O painel roda no **Mac**, sem cadastro. O iPhone e o Codex são opcionais.
+O painel roda no **Mac**, sem cadastro. O iPhone e a IA são opcionais.
 
 ### 1. Confira o que está instalado
 
@@ -102,11 +102,11 @@ No exemplo, os **12 minutos no Instagram** da Lia são contados separadamente do
 
 ## Sessões no iPhone
 
-Para automatizar o aquecimento, você precisa de acesso ao [Codex](https://github.com/openai/codex) e de um iPhone em português com **iOS 27 ou mais recente**. Deixe as contas conectadas nos aplicativos que vai usar.
+Para automatizar o aquecimento, você precisa de uma conta no GPT, usado pelo [Codex](https://github.com/openai/codex), ou no Claude, usado pelo [Claude Code](https://code.claude.com/docs), e de um iPhone em português com **iOS 27 ou mais recente**. Deixe as contas conectadas nos aplicativos que vai usar.
 
-O Codex pode assistir a vídeos e curtir até cinco por conta. **Comentários exigem sua aprovação** em até 45 segundos. Sem resposta, a sugestão expira.
+A IA escolhida pode assistir a vídeos e curtir até cinco por conta. **Comentários exigem sua aprovação** em até 45 segundos. Sem resposta, a sugestão expira.
 
-> TikTok e Instagram podem restringir contas que usam automação. Leia as regras de cada rede. Durante a sessão, o Codex envia à OpenAI o perfil da persona, as instruções e as leituras e capturas de tela do aplicativo.
+> TikTok e Instagram podem restringir contas que usam automação. Leia as regras de cada rede. Durante a sessão, a IA escolhida envia à OpenAI (GPT) ou à Anthropic (Claude) o perfil da persona, as instruções e as leituras e capturas de tela do aplicativo.
 
 Conecte o iPhone por cabo, desbloqueie a tela e abra outra aba do Terminal.
 
@@ -115,16 +115,16 @@ cd ~/social-farm
 pnpm configurar
 ```
 
-1. Confirme a instalação do Codex e do [iPhone CLI](https://github.com/HyunSeob/iphone-cli) se estiverem faltando. Entre na sua conta do Codex quando o navegador abrir.
+1. Escolha **GPT** ou **Claude**. Confirme a instalação dele e do [iPhone CLI](https://github.com/HyunSeob/iphone-cli) se estiverem faltando e entre na sua conta quando o navegador abrir. Para conectar a outra IA depois, rode `pnpm configurar gpt` ou `pnpm configurar claude`.
 2. Quando o iPhone pedir, toque em **Confiar**, digite o código e ative o **Modo de Desenvolvedor**. Se o assistente parar, siga a instrução na tela e repita `pnpm configurar` até aparecer **Tudo pronto**.
-3. No painel, abra **Aquecimento → Iniciar sessão**. Selecione uma conta, ajuste **Minutos por conta** e descreva o tema em **Prompt de conteúdo**.
+3. No painel, abra **Aquecimento → Iniciar sessão**. Selecione uma conta, escolha **GPT** ou **Claude** em **Quem conduz a sessão**, ajuste **Minutos por conta** e descreva o tema em **Prompt de conteúdo**.
 4. Clique em **Iniciar 1 sessão**. Deixe o iPhone desbloqueado e acompanhe a sessão pelo painel.
 
 <details>
 <summary><strong>Ver exemplo de uma sessão de 10 minutos</strong></summary>
 
 <p align="center">
-  <img src="docs/imagens/sessao-iphone.png" width="512" alt="Conta fictícia da Lia no TikTok selecionada, com Tempo fixo de 10 minutos e uma busca sobre aplicativos de estudo sem internet.">
+  <img src="docs/imagens/sessao-iphone.png" width="512" alt="Conta fictícia da Lia no TikTok selecionada, com o Claude na condução, Tempo fixo de 10 minutos e uma busca sobre aplicativos de estudo sem internet.">
 </p>
 
 </details>
@@ -187,7 +187,7 @@ Ao abrir o painel, a Farm consulta as contas de personas ativas se já passaram 
 
 ## Privacidade
 
-O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do Codex.
+O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do GPT e do Claude.
 
 Fora das [sessões no iPhone](#sessões-no-iphone), a Farm acessa o TikTok para ler perfis públicos e o GitHub para procurar atualizações do painel, baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
 

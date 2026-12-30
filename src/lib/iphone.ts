@@ -1,3 +1,4 @@
+import type { AgentId } from '@/lib/agent'
 import type { Platform } from '@/lib/platform'
 
 export interface PhoneAccount {
@@ -62,6 +63,8 @@ export interface PhoneBatch {
   minutes: number
   maxMinutes?: number
   prompt: string
+  /** A IA que conduz a fila inteira, inclusive ao retomar. */
+  agent: AgentId
   jobs: PhoneJob[]
   active: boolean
   /** Processo que roda a fila, separado do painel. */

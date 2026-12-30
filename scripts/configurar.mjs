@@ -5,8 +5,14 @@ import { spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 
 const { env, latestBatch } = await import('../src/server/iphone-runner.ts')
+const { agentDrivers } = await import('../src/server/iphone-agents.ts')
+const { agentIds, agents } = await import('../src/lib/agent.ts')
 
-const CODEX_INSTALL = 'npm install -g @openai/codex'
+// Uma das duas basta. `pnpm configurar claude` ou `pnpm configurar gpt` prepara a escolhida.
+const agentSetups = {
+  codex: { cli: 'Codex CLI', install: 'npm install -g @openai/codex', login: 'codex login' },
+  claude: { cli: 'Claude Code', install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude auth login' },
+}
 const IPH_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/HyunSeob/iphone-cli/main/install.sh | sh'
 const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
@@ -19,15 +25,15 @@ const read = (command, args) => {
 const ok = (text) => console.log(`✓ ${text}`)
 const missing = (text, command) => console.log(`✗ ${text}\n  Rode: ${command}`)
 
-const confirm = async (question) => {
+const ask = async (question) => {
   const terminal = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    const answer = (await terminal.question(`  ${question} [S/n] `)).trim().toLowerCase()
-    return ['', 's', 'sim'].includes(answer)
+    return (await terminal.question(`  ${question} `)).trim().toLowerCase()
   } finally {
     terminal.close()
   }
 }
+const confirm = async (question) => ['', 's', 'sim'].includes(await ask(`${question} [S/n]`))
 
 /** Se faltar, oferece o comando e confere de novo. */
 const ensure = async ({ check, ready, problem, command, question }) => {
@@ -52,21 +58,59 @@ const phoneReady = () => {
   return (JSON.parse(stdout).devices ?? []).some((device) => device.ready)
 }
 
-const steps = [
-  {
-    check: () => read('codex', ['--version']).ok,
-    ready: 'Codex CLI instalado',
-    problem: 'O Codex CLI não está instalado.',
-    command: CODEX_INSTALL,
-    question: 'Instalar agora?',
-  },
-  {
-    check: () => read('codex', ['login', 'status']).ok,
-    ready: 'Codex conectado à sua conta',
-    problem: 'O Codex ainda não está conectado à sua conta.',
-    command: 'codex login',
-    question: 'Entrar agora? O navegador vai abrir.',
-  },
+const agentReady = (id) => read(agentDrivers[id].command, agentDrivers[id].status).ok
+
+const agentSteps = (id) => {
+  const { cli, install, login } = agentSetups[id]
+  return [
+    {
+      check: () => read(agentDrivers[id].command, ['--version']).ok,
+      ready: `${cli} instalado`,
+      problem: `O ${cli} não está instalado.`,
+      command: install,
+      question: 'Instalar agora?',
+    },
+    {
+      check: () => agentReady(id),
+      ready: `${agents[id].name} conectado à sua conta`,
+      problem: `O ${agents[id].name} ainda não está conectado à sua conta.`,
+      command: login,
+      question: 'Entrar agora? O navegador vai abrir.',
+    },
+  ]
+}
+
+const ensureAll = async (steps) => {
+  for (const step of steps) if (!(await ensure(step))) return false
+  return true
+}
+
+const setupOf = (id) => `pnpm configurar ${agents[id].setup}`
+
+/** Confere a IA pedida. Sem pedido, basta uma conectada; se não houver nenhuma, a pessoa escolhe. */
+const ensureAgent = async (wanted) => {
+  if (wanted) {
+    const id = agentIds.find((option) => agents[option].setup === wanted.toLowerCase())
+    if (id) return ensureAll(agentSteps(id))
+    console.log(`✗ Não conheço "${wanted}". Use ${agentIds.map(setupOf).join(' ou ')}.`)
+    return false
+  }
+  const ready = agentIds.filter(agentReady)
+  if (ready.length > 0) {
+    for (const id of ready) ok(`${agents[id].name} conectado à sua conta`)
+    for (const id of agentIds) if (!ready.includes(id)) console.log(`  Para usar também o ${agents[id].name}, rode: ${setupOf(id)}`)
+    return true
+  }
+  missing('Nenhuma IA conectada. Escolha quem vai conduzir as sessões.', agentIds.map(setupOf).join(' ou '))
+  if (!interactive) return false
+  const answer = await ask(`${agentIds.map((id, index) => `${index + 1}) ${agents[id].name}`).join('   ')}   Qual?`)
+  const chosen = agentIds.find((id, index) => answer === String(index + 1) || answer === agents[id].setup)
+  if (chosen) return ensureAll(agentSteps(chosen))
+  console.log('✗ Nenhuma IA escolhida.')
+  return false
+}
+
+const phoneSteps = [
   {
     check: () => read('iph', ['--version']).ok,
     ready: 'iPhone CLI (iph) instalado',
@@ -93,8 +137,7 @@ const main = async () => {
     console.log('✗ Há uma fila rodando no iPhone. Espere terminar ou pare a fila no painel.')
     return false
   }
-  for (const step of steps) if (!(await ensure(step))) return false
-  return true
+  return (await ensureAgent(process.argv[2])) && ensureAll(phoneSteps)
 }
 
 if (await main()) console.log('\nTudo pronto. Rode "pnpm dev" e abra http://127.0.0.1:4477')
