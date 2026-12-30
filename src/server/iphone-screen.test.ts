@@ -63,7 +63,7 @@ printf imagem > "$3"
     writeFileSync(broken, '')
     const response = await see()
     expect(response.status).toBe(503)
-    expect(await response.json()).toEqual({ error: 'Não foi possível capturar a tela do iPhone.' })
+    expect(await response.json()).toEqual({ error: 'Não foi possível capturar a tela do aparelho.' })
     log.mockRestore()
     rmSync(broken)
     expect((await see()).status).toBe(200)

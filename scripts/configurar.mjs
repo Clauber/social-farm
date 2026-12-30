@@ -5,9 +5,11 @@ import { spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 
 const { env, latestBatch } = await import('../src/server/iphone-runner.ts')
+const { listDevices } = await import('../src/server/store.ts')
 
 const CODEX_INSTALL = 'npm install -g @openai/codex'
 const IPH_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/HyunSeob/iphone-cli/main/install.sh | sh'
+const ADB_INSTALL = 'brew install --cask android-platform-tools'
 const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
 // O mesmo PATH da fila: se funciona aqui, funciona no painel.
@@ -52,7 +54,12 @@ const phoneReady = () => {
   return (JSON.parse(stdout).devices ?? []).some((device) => device.ready)
 }
 
-const steps = [
+const androidReady = () => {
+  const { ok: listed, stdout } = read('adb', ['devices'])
+  return listed && stdout.split('\n').slice(1).some((line) => /\tdevice$/.test(line.trim()))
+}
+
+const codexSteps = [
   {
     check: () => read('codex', ['--version']).ok,
     ready: 'Codex CLI instalado',
@@ -67,6 +74,9 @@ const steps = [
     command: 'codex login',
     question: 'Entrar agora? O navegador vai abrir.',
   },
+]
+
+const iphoneSteps = [
   {
     check: () => read('iph', ['--version']).ok,
     ready: 'iPhone CLI (iph) instalado',
@@ -83,22 +93,62 @@ const steps = [
   },
 ]
 
+const androidSteps = [
+  {
+    check: () => read('adb', ['--version']).ok,
+    ready: 'adb instalado',
+    problem: 'O adb, que conversa com o Android, não está instalado.',
+    command: ADB_INSTALL,
+    question: 'Instalar agora pelo Homebrew?',
+  },
+  {
+    check: androidReady,
+    ready: 'Android pronto',
+    problem: 'Nenhum Android pronto. Em Configurações → Sobre o telefone, toque 7 vezes em Número da versão. Depois ative a Depuração USB em Opções do desenvolvedor, conecte o cabo e toque em Permitir.',
+    command: 'adb wait-for-usb-device',
+    question: 'Esperar o Android conectar?',
+  },
+]
+
+const phoneSteps = { iphone: iphoneSteps, android: androidSteps }
+
+/** Aparelhos pedidos no comando, escolhidos na hora ou, sem terminal, os que já estão no painel. */
+const chooseSystems = async () => {
+  const asked = process.argv.slice(2).map((value) => value.toLowerCase())
+  if (asked.length > 0) {
+    const unknown = asked.find((value) => !Object.hasOwn(phoneSteps, value))
+    if (!unknown) return asked
+    console.log(`✗ Não conheço "${unknown}". Use pnpm configurar iphone ou pnpm configurar android.`)
+    return null
+  }
+  if (!interactive) return [...new Set(listDevices().map(({ system }) => system === 'ios' ? 'iphone' : 'android'))]
+  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const answer = (await terminal.question('Qual celular você vai usar? 1 iPhone, 2 Android, 3 os dois [1] ')).trim()
+    return { 2: ['android'], 3: ['iphone', 'android'] }[answer] ?? ['iphone']
+  } finally {
+    terminal.close()
+  }
+}
+
 const main = async () => {
   if (process.platform !== 'darwin') {
     console.log('✗ O painel só funciona no macOS.')
     return false
   }
-  // O preparo do iPhone envia gestos e atrapalharia uma sessão em andamento.
+  // O preparo do aparelho envia gestos e atrapalharia uma sessão em andamento.
   if (latestBatch()?.active) {
-    console.log('✗ Há uma fila rodando no iPhone. Espere terminar ou pare a fila no painel.')
+    console.log('✗ Há uma fila rodando no celular. Espere terminar ou pare a fila no painel.')
     return false
   }
-  for (const step of steps) if (!(await ensure(step))) return false
+  const systems = await chooseSystems()
+  if (!systems) return false
+  for (const step of [...codexSteps, ...systems.flatMap((system) => phoneSteps[system])]) if (!(await ensure(step))) return false
   return true
 }
 
 if (await main()) console.log('\nTudo pronto. Rode "pnpm dev" e abra http://127.0.0.1:4477')
 else {
-  console.log('\nO painel já abre com "pnpm dev". Só as sessões no iPhone dependem destes passos.')
+  console.log('\nO painel já abre com "pnpm dev". Só as sessões no celular dependem destes passos.')
   process.exitCode = 1
 }

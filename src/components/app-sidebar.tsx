@@ -1,4 +1,4 @@
-import { CheckIcon, FlameIcon, LayoutGridIcon, PlusIcon, UserRoundIcon } from 'lucide-react'
+import { CheckIcon, FlameIcon, LayoutGridIcon, PlusIcon, SmartphoneIcon, UserRoundIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { NewPersona } from '@/components/new-persona'
@@ -75,6 +75,7 @@ export const AppSidebar = ({ navigation: { personas, pendingToday } }: AppSideba
   const pages = [
     { href: '/', label: 'Visão geral', Icon: LayoutGridIcon, badge: null },
     { href: '/aquecimento', label: 'Aquecimento', Icon: FlameIcon, badge: describePending(pendingToday) },
+    { href: '/aparelhos', label: 'Aparelhos', Icon: SmartphoneIcon, badge: null },
   ]
   return (
     <Sidebar collapsible="icon" variant="inset">

@@ -4,15 +4,20 @@ import { readFileSync, writeFileSync, renameSync, existsSync, statSync } from 'n
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
+import { systems } from '../src/lib/device.ts'
 import { platforms } from '../src/lib/platform.ts'
+import { deviceCommand } from '../src/server/device-command.ts'
 import { dismissalOptions, isAlert, isContent, isDismissal, requiresConsent, screenKey } from './iphone-navigation.mjs'
 import * as ig from './instagram.mjs'
 import * as tiktok from './tiktok.mjs'
 
-const [directory, handle, duration, platform = 'tiktok'] = process.argv.slice(2)
+const [directory, handle, duration, platform = 'tiktok', system = 'ios', serial = ''] = process.argv.slice(2)
 if (!Object.hasOwn(platforms, platform)) throw Error('Rede desconhecida.')
-const { bundle, name: app } = platforms[platform]
+if (!Object.hasOwn(systems, system)) throw Error('Aparelho desconhecido.')
+const { [system]: bundle, name: app } = platforms[platform]
 const instagram = platform === 'instagram'
+const android = system === 'android'
+const device = deviceCommand({ system, serial: serial || null }, import.meta.dirname)
 process.chdir(directory)
 // A fila usa este número para encerrar a ponte se o Codex cair.
 writeFileSync('ponte.pid', String(process.pid))
@@ -47,11 +52,12 @@ const runIph = (...args) => {
   let result
   try {
     // O iph pode levar 30 s para confirmar o gesto de fechar uma janela do Instagram.
-    const timeout = args[0] === 'swipe' ? 40_000 : 30_000
-    result = JSON.parse(execFileSync('iph', args, { encoding: 'utf8', timeout, maxBuffer: 4e6 }))
+    // No Android, digitar envolve ler a tela antes e depois.
+    const timeout = args[0] === 'swipe' || (android && args[0] === 'type') ? 40_000 : 30_000
+    result = JSON.parse(execFileSync(device.file, [...device.args, ...args], { encoding: 'utf8', timeout, maxBuffer: 4e6 }))
   } catch (error) {
     if (args[0] === 'read' && error.code === 'ETIMEDOUT') readTimeout()
-    if (!error.stdout) throw Error('Falha ao chamar o iph. Confira o cabo e o desbloqueio.')
+    if (!error.stdout) throw Error(`Falha ao chamar o ${systems[system].name}. Confira o cabo e o desbloqueio.`)
     result = JSON.parse(error.stdout)
     if (error.status === 3 && args[0] === 'read') result.outcome = 'pending'
   }
@@ -73,7 +79,7 @@ const readScreen = () => {
   return checked(state)
 }
 const profile = (els) => {
-  if (!instagram) return tiktok.profile(els, handle)
+  if (!instagram) return tiktok.profile(els, handle, android)
   const onProfile = ig.onProfile(els)
   if (ig.matchesProfile(els, handle)) return { onProfile }
   const issue = onProfile
@@ -224,11 +230,22 @@ const dismiss = async (els, hits) => {
 register(
   'tocar',
   'Toca em um rótulo literal ou ponto x,y para navegação. Para dispensar uma tela opcional, escolha um rótulo de saidas. Não use para curtir nem enviar.' +
-    (instagram ? ' No seletor de contas, use somente @' + handle + ' ou Fechar.' : ''),
+    (instagram ? ' No seletor de contas, use somente @' + handle + ' ou Fechar.' : '') +
+    (android ? ' Se não houver um botão de voltar com nome, "Voltar" usa o do Android.' : ''),
   { alvo: string },
   ({ alvo }) => {
     const els = screen()
     const point = /^(\d+),(\d+)$/.exec(alvo)
+    // O Android tem um botão de voltar do sistema. Ele fecha listas e comentários que não mostram um botão com nome.
+    if (android && /^(?:fechar(?: comentários)?|voltar)$/i.test(alvo) && !els.some((e) => e.label === alvo)) {
+      if (els.some((e) => e.role === 'text_field' && e.value))
+        throw Error('Há um rascunho aberto. Confira a tela antes de voltar.')
+      watched = ''
+      iph('button', 'back')
+      return clock()
+    }
+    if (android && !instagram && progress.started && els.some((e) => e.label === 'Adicionar conta'))
+      throw Error('Não troque de conta durante a sessão. Use Voltar.')
     if (instagram && /^(?:fechar(?: comentários)?|voltar|close(?: comments)?|back)$/i.test(alvo)) {
       const gesture = ig.dismissComments(els)
       if (gesture) {
@@ -383,6 +400,14 @@ const postInstagramComment = async (comments, message) => {
   active()
   tapControl(publish)
 }
+const commentsButton = (e) => !!e.label?.startsWith('Leia ou adicione comentários')
+/** No Android, o campo só existe com os comentários abertos. Um rascunho antigo impede o envio. */
+const openTikTokComments = async () => {
+  tapControl(activeScreen().find(commentsButton) ?? {})
+  await wait(1200)
+  const fields = activeScreen().filter((e) => e.role === 'text_field')
+  if (fields.length !== 1 || fields[0].value) throw Error('Campo de comentário ausente ou com rascunho.')
+}
 register(
   'comentar',
   'Solicita aprovação no painel. Só digita e envia o texto após aprovação. Feche os comentários e volte ao vídeo antes de chamar.',
@@ -394,7 +419,7 @@ register(
       const els = activeScreen()
       const reel = instagram ? ig.reel(els) : undefined
       const correctVideo = instagram ? reel?.author === data.autor
-        : els.some((e) => e.label === data.autor) && els.some((e) => e.role === 'text_field')
+        : els.some((e) => e.label === data.autor) && els.some((e) => android ? commentsButton(e) : e.role === 'text_field')
       if (
         watched !== data.autor ||
         !data.autor.startsWith('@') ||
@@ -423,17 +448,22 @@ register(
     if (instagram) {
       await postInstagramComment(comments, data.comentario)
     } else {
+      if (android) await openTikTokComments()
       iph('tap', 'role=text_field', '--no-wait')
+      if (android) await wait(900)
       if (iph('type', data.comentario).value !== data.comentario) throw Error('Texto divergente. Revise o rascunho.')
       if (!screen().some((e) => e.label === 'Publicar comentário')) throw Error('Botão de publicar ausente.')
       iph('tap', 'role=button label="Publicar comentário"', '--no-wait')
     }
     await wait(1500)
-    if (!instagram && screen().some((e) => e.label?.startsWith('Leia ou adicione comentários'))) {
+    if (!instagram && screen().some(commentsButton)) {
       iph('tap', 'role=button label~="Leia ou adicione comentários"', '--no-wait')
       await wait(1200)
     }
-    progress.comments.at(-1).posted = screen().some((e) => e.role === 'text' && e.label === data.comentario)
+    // No Android, o comentário publicado pode ser tocável ou vir junto do nome de quem escreveu.
+    progress.comments.at(-1).posted = screen().some((e) => android
+      ? !['text_field', 'search_field'].includes(e.role) && e.label?.includes(data.comentario)
+      : e.role === 'text' && e.label === data.comentario)
     save('Conferência de comentário concluída')
     return progress.comments.at(-1).posted
   },

@@ -30,6 +30,9 @@ it('migra o @ único para um @ por rede sem apagar o histórico por cascata', as
   const db = getDb()
   try {
     expect(store.getAccount(7)).toMatchObject({ handle: 'ana', platform: 'tiktok', markedWarmAt: 123 })
+    // Quem já usava o painel continua no iPhone, sem configurar nada.
+    expect(store.listDevices()).toEqual([{ id: 1, name: 'iPhone', system: 'ios', serial: null }])
+    expect(store.getAccount(7)?.deviceId).toBe(1)
     expect(store.listFollowerSnapshots()).toEqual([{ accountId: 7, day: '2026-12-28', followers: 42 }])
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     const instagram = store.insertAccount(5, 'ana', 'instagram')

@@ -66,7 +66,7 @@ interface PhoneStatusProps {
   warmups: WarmupOverview[]
 }
 
-/** Andamento da fila do iPhone ou o resultado da última vez que ela rodou. */
+/** Andamento da fila ou o resultado da última vez que ela rodou. */
 export const PhoneStatus = ({ warmups }: PhoneStatusProps): ReactNode => {
   const { batch, active, completed, busy, error, offline, send } = usePhoneQueue()
   const problem = offline ? `O painel não responde. ${active ? 'A fila continua rodando neste Mac.' : 'Confira se ele está aberto no terminal.'}` : error
@@ -77,7 +77,7 @@ export const PhoneStatus = ({ warmups }: PhoneStatusProps): ReactNode => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle><h2 className="tabular-nums">{active ? 'Fila do iPhone' : 'Última execução no iPhone'} · {completed} de {batch.jobs.length} concluídas</h2></CardTitle>
+        <CardTitle><h2 className="tabular-nums">{active ? 'Fila de sessões' : 'Última execução'} · {completed} de {batch.jobs.length} concluídas</h2></CardTitle>
         <CardAction className="flex items-center gap-3">
           {active ? (
             <Button variant="destructive" disabled={busy || offline || batch.stopping} onClick={() => void send({ action: 'stop', id: batch.id })}>
