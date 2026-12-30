@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { readLog } from '@/server/iphone-files'
-import { checkCli, controlBatch, latestBatch, resumeBatch, startBatch } from '@/server/iphone-runner'
+import { checkAgents, controlBatch, latestBatch, resumeBatch, startBatch } from '@/server/iphone-runner'
 import { captureScreen, visibleDevice } from '@/server/iphone-screen'
 import { phoneCommandSchema } from '@/schemas/iphone'
 
@@ -19,14 +19,14 @@ const reject = (error: unknown, status = 409): Response =>
 export const getPhone = async (request: Request): Promise<Response> => {
   if (!local(request)) return reject(Error('Acesso local necessário.'), 403)
   try {
-    if (new URL(request.url).searchParams.has('check')) await checkCli()
-    return Response.json({ batch: latestBatch() })
+    const agents = new URL(request.url).searchParams.has('check') ? await checkAgents() : undefined
+    return Response.json({ batch: latestBatch(), agents })
   } catch (error) {
     return reject(error)
   }
 }
 
-/** Log do Codex de uma conta da fila. */
+/** Log do agente em uma conta da fila. */
 export const getPhoneLog = (request: Request, id: string): Response => {
   if (!local(request)) return reject(Error('Acesso local necessário.'), 403)
   // O id vira nome de pasta.
@@ -55,7 +55,7 @@ export const postPhone = async (request: Request): Promise<Response> => {
   try {
     const data = parsed.data
     if (data.action === 'start')
-      return Response.json({ batch: await startBatch(data.ids, data.minutes, data.prompt, data.maxMinutes) }, { status: 202 })
+      return Response.json({ batch: await startBatch(data.ids, data.minutes, data.prompt, data.maxMinutes, data.agent) }, { status: 202 })
     if (data.action === 'resume') await resumeBatch(data.id)
     else controlBatch(data.id, data.action, data.suggestion)
     return Response.json({ batch: latestBatch() })

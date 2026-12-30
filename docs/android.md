@@ -28,7 +28,7 @@ Deixe o Android e os apps em português do Brasil. A ponte reconhece os botões 
 | O aparelho não está em **Aparelhos** | Troque o cabo por um que transmita dados, desbloqueie a tela e clique em **Procurar aparelhos** |
 | Permita a depuração USB na tela do Android | Desbloqueie e toque em **Permitir**. Se o pedido não aparecer, desligue e ligue a Depuração USB |
 | Desbloqueie a tela do Android | Desbloqueie e aumente o tempo de tela ligada |
-| A tela não confirmou o perfil | Confira o idioma do app e a conta aberta. Se estiver tudo certo, veja o **Log do Codex** |
+| A tela não confirmou o perfil | Confira o idioma do app e a conta aberta. Se estiver tudo certo, veja o **Log do agente** |
 
 Para ver o que a ponte enxerga, pare a fila e rode os comandos abaixo com o número mostrado por `adb devices`.
 

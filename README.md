@@ -18,7 +18,7 @@
 
 Na Social Farm, uma **persona** reúne os perfis de um criador. A Lia tem um único cadastro, mesmo que publique nas duas redes.
 
-- Em **Aquecimento**, você registra o tempo de uso e os avisos de cada conta ou inicia uma sessão com o Codex no iPhone ou no Android.
+- Em **Aquecimento**, você registra o tempo de uso e os avisos de cada conta ou inicia uma sessão com o GPT ou o Claude no iPhone ou no Android.
 - Em **Aparelhos**, você cadastra os celulares e escolhe quais contas rodam em cada um.
 - Em **Visão geral**, você acompanha os seguidores e o desempenho dos vídeos de perfis públicos do TikTok.
 
@@ -32,7 +32,7 @@ Você cria as contas e publica os vídeos nos próprios aplicativos. [Veja como 
 
 ## Começar
 
-O painel roda no **Mac**, sem cadastro. O celular e o Codex são opcionais.
+O painel roda no **Mac**, sem cadastro. O celular e a IA são opcionais.
 
 ### 1. Confira o que está instalado
 
@@ -109,11 +109,11 @@ No exemplo, os **12 minutos no Instagram** da Lia são contados separadamente do
 
 ## Sessões no celular
 
-Para automatizar o aquecimento, você precisa de acesso ao [Codex](https://github.com/openai/codex) e de um celular em português: um iPhone com **iOS 27 ou mais recente** ou um Android. Deixe as contas conectadas nos aplicativos que vai usar.
+Para automatizar o aquecimento, você precisa de uma conta no GPT, usado pelo [Codex](https://github.com/openai/codex), ou no Claude, usado pelo [Claude Code](https://code.claude.com/docs), e de um celular em português: um iPhone com **iOS 27 ou mais recente** ou um Android. Deixe as contas conectadas nos aplicativos que vai usar.
 
-O Codex pode assistir a vídeos e curtir até cinco por conta. **Comentários exigem sua aprovação** em até 45 segundos. Sem resposta, a sugestão expira.
+A IA escolhida pode assistir a vídeos e curtir até cinco por conta. **Comentários exigem sua aprovação** em até 45 segundos. Sem resposta, a sugestão expira.
 
-> TikTok e Instagram podem restringir contas que usam automação. Leia as regras de cada rede. Durante a sessão, o Codex envia à OpenAI o perfil da persona, as instruções e as leituras e capturas de tela do aplicativo.
+> TikTok e Instagram podem restringir contas que usam automação. Leia as regras de cada rede. Durante a sessão, a IA escolhida envia à OpenAI (GPT) ou à Anthropic (Claude) o perfil da persona, as instruções e as leituras e capturas de tela do aplicativo.
 
 Conecte o celular por cabo, desbloqueie a tela e abra outra aba do Terminal. O assistente pergunta qual celular você vai usar.
 
@@ -122,20 +122,20 @@ cd ~/social-farm
 pnpm configurar
 ```
 
-1. Confirme a instalação do que estiver faltando: o Codex e, conforme o celular, o [iPhone CLI](https://github.com/HyunSeob/iphone-cli) ou o [adb](https://developer.android.com/tools/adb?hl=pt-br). Entre na sua conta do Codex quando o navegador abrir.
+1. Escolha **GPT** ou **Claude**. Confirme a instalação do que estiver faltando: a IA e, conforme o celular, o [iPhone CLI](https://github.com/HyunSeob/iphone-cli) ou o [adb](https://developer.android.com/tools/adb?hl=pt-br). Entre na sua conta da IA quando o navegador abrir. Para conectar a outra depois, rode `pnpm configurar gpt` ou `pnpm configurar claude`.
 2. Libere o celular:
    - **iPhone**: toque em **Confiar**, digite o código e ative o **Modo de Desenvolvedor**.
    - **Android**: em **Configurações → Sobre o telefone**, toque 7 vezes em **Número da versão**. Depois ative a **Depuração USB** em **Opções do desenvolvedor** e toque em **Permitir**.
 3. Se o assistente parar, siga a instrução na tela e repita `pnpm configurar` até aparecer **Tudo pronto**.
 4. No painel, abra **Aparelhos**. Clique em **Adicionar** no celular conectado e marque as contas que rodam nele. O iPhone já vem cadastrado.
-5. Abra **Aquecimento → Iniciar sessão**. Selecione as contas ou clique em **Usar só este** no aparelho que quer usar. Ajuste **Minutos por conta** e descreva o tema em **Prompt de conteúdo**.
+5. Abra **Aquecimento → Iniciar sessão**. Selecione as contas ou clique em **Usar só este** no aparelho que quer usar. Escolha **GPT** ou **Claude** em **Quem conduz a sessão**, ajuste **Minutos por conta** e descreva o tema em **Prompt de conteúdo**.
 6. Clique em **Iniciar 1 sessão**. Deixe o celular desbloqueado e acompanhe a sessão pelo painel.
 
 <details>
 <summary><strong>Ver exemplo de uma sessão de 10 minutos</strong></summary>
 
 <p align="center">
-  <img src="docs/imagens/sessao-celular.png" width="512" alt="Contas fictícias separadas por aparelho, iPhone e Galaxy. A conta do Téo no TikTok está selecionada no Galaxy, com Tempo fixo de 10 minutos.">
+  <img src="docs/imagens/sessao-celular.png" width="512" alt="Contas fictícias separadas por aparelho, iPhone e Galaxy. A conta do Téo no TikTok está selecionada no Galaxy, com o Claude na condução e Tempo fixo de 10 minutos.">
 </p>
 
 </details>
@@ -205,7 +205,7 @@ Abra **Aparelhos** e edite o celular, ou abra a persona e escolha o aparelho emb
 
 ## Privacidade
 
-O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do Codex.
+O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do GPT e do Claude.
 
 Fora das [sessões no celular](#sessões-no-celular), a Farm acessa o TikTok para ler perfis públicos e o GitHub para procurar atualizações do painel, baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
 

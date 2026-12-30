@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PhoneQueueProvider } from '@/components/phone-queue'
 import { StartPhoneSession } from '@/components/phone-session'
 import type { Device } from '@/lib/device'
-import { type PhoneAccount, defaultPrompt } from '@/lib/iphone'
+import { type PhoneAccount, type PhoneBatch, defaultPrompt } from '@/lib/iphone'
 import { renderAt } from '@/test/render-at'
 
 const iphone: Device = { id: 1, name: 'iPhone', system: 'ios', serial: null }
@@ -19,8 +19,10 @@ const accounts: PhoneAccount[] = [
 const refusal = (error: string): Response => Response.json({ error }, { status: 409 })
 
 // Nada aqui chega ao celular: só importa o que a janela pede e como mostra a resposta.
+let batch: PhoneBatch | null = null
 const start = vi.fn<(command: unknown) => Response>()
 const check = vi.fn<() => Response>()
+const connections = (codex: string, claude: string): Response => Response.json({ batch: null, agents: { codex, claude } })
 
 const open = async (list = accounts): Promise<UserEvent> => {
   const user = userEvent.setup()
@@ -37,18 +39,19 @@ const upperThumb = (): HTMLElement => screen.getByRole('slider', { name: /Máxim
 
 describe('nova sessão', () => {
   beforeEach(() => {
+    batch = null
     start.mockReset().mockImplementation(() => Response.json({ batch: null }))
-    check.mockReset().mockImplementation(() => Response.json({ batch: null }))
+    check.mockReset().mockImplementation(() => connections('', ''))
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
       if (init.method === 'POST') return start(JSON.parse(String(init.body)))
-      return path.includes('check') ? check() : Response.json({ batch: null })
+      return path.includes('check') ? check() : Response.json({ batch })
     })
   })
   afterEach(() => vi.unstubAllGlobals())
 
   it('marca todas as contas livres de uma vez', async () => {
     const user = await open()
-    expect(await screen.findByText('Codex CLI conectado')).toBeVisible()
+    expect(await screen.findByText('GPT conectado')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Selecione as contas' })).toHaveAttribute('aria-disabled', 'true')
     await user.click(screen.getByRole('button', { name: 'Selecionar todas' }))
     expect(screen.getByRole('group', { name: 'Contas (2)' })).toBeVisible()
@@ -81,7 +84,7 @@ describe('nova sessão', () => {
     await user.click(account('TikTok · @ana'))
     await user.click(await screen.findByRole('button', { name: 'Iniciar 2 sessões' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(start.mock.calls).toEqual([[{ action: 'start', ids: [3, 1], minutes: 10, maxMinutes: 15, prompt: defaultPrompt }]])
+    expect(start.mock.calls).toEqual([[{ action: 'start', ids: [3, 1], minutes: 10, maxMinutes: 15, prompt: defaultPrompt, agent: 'codex' }]])
   })
 
   it('permite testar exatamente 3 minutos com tempo fixo', async () => {
@@ -95,7 +98,7 @@ describe('nova sessão', () => {
     expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '3')
     expect(screen.getByText('3 min de navegação')).toBeVisible()
     await user.click(await screen.findByRole('button', { name: 'Iniciar 1 sessão' }))
-    await waitFor(() => expect(start).toHaveBeenCalledWith({ action: 'start', ids: [1], minutes: 3, maxMinutes: '', prompt: defaultPrompt }))
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ action: 'start', ids: [1], minutes: 3, maxMinutes: '', prompt: defaultPrompt, agent: 'codex' }))
   })
 
   it('move cada controle de minuto em minuto e mantém pelo menos 1 minuto de diferença', async () => {
@@ -115,7 +118,7 @@ describe('nova sessão', () => {
     expect(minimum()).toHaveValue(3)
     expect(screen.getByText('6 a 8 min de navegação')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Iniciar 2 sessões' }))
-    await waitFor(() => expect(start).toHaveBeenCalledWith({ action: 'start', ids: [1, 3], minutes: 3, maxMinutes: 4, prompt: defaultPrompt }))
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ action: 'start', ids: [1, 3], minutes: 3, maxMinutes: 4, prompt: defaultPrompt, agent: 'codex' }))
   })
 
   it('amplia a escala na ponta e permite digitar valores maiores', async () => {
@@ -170,10 +173,42 @@ describe('nova sessão', () => {
     expect(account('ana')).toBeChecked()
   })
 
-  it('fica travada sem o Codex conectado, inclusive para a tecla Enter', async () => {
-    check.mockImplementation(() => refusal('Entre no Codex CLI pelo terminal.'))
+  it('envia a IA escolhida e avisa quem recebe as capturas', async () => {
     const user = await open()
-    expect(await screen.findByText('Entre no Codex CLI pelo terminal.')).toBeVisible()
+    expect(await screen.findByText('GPT conectado')).toBeVisible()
+    expect(screen.getByText(/^O GPT recebe/)).toBeVisible()
+    await user.click(screen.getByRole('radio', { name: 'Claude' }))
+    expect(screen.getByText('Claude conectado')).toBeVisible()
+    expect(screen.getByText(/^O Claude recebe/)).toBeVisible()
+    await user.click(account('ana'))
+    await user.click(screen.getByRole('button', { name: 'Iniciar 1 sessão' }))
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ ids: [1], agent: 'claude' })))
+  })
+
+  it('já marca o Claude na primeira sessão de quem só conectou o Claude, sem impedir a troca', async () => {
+    check.mockImplementation(() => connections('O GPT não está pronto.', ''))
+    const user = await open()
+    expect(await screen.findByText('Claude conectado')).toBeVisible()
+    expect(screen.getByRole('radio', { name: 'Claude' })).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: 'GPT' }))
+    expect(screen.getByRole('radio', { name: 'GPT' })).toBeChecked()
+    expect(screen.getByText('O GPT não está pronto.')).toBeVisible()
+    await user.click(account('ana'))
+    expect(screen.getByRole('button', { name: 'Iniciar 1 sessão' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('repete a IA da última fila, mesmo desconectada', async () => {
+    batch = { id: 'fila', created: 1, minutes: 5, prompt: 'livros', agent: 'claude', jobs: [], active: false, stopping: false }
+    check.mockImplementation(() => Response.json({ batch, agents: { codex: '', claude: 'O Claude não está pronto.' } }))
+    await open()
+    expect(await screen.findByText('O Claude não está pronto.')).toBeVisible()
+    expect(screen.getByRole('radio', { name: 'Claude' })).toBeChecked()
+  })
+
+  it('fica travada quando nada está conectado, inclusive para a tecla Enter', async () => {
+    check.mockImplementation(() => refusal('Acesso local necessário.'))
+    const user = await open()
+    expect(await screen.findByText('Acesso local necessário.')).toBeVisible()
     expect(screen.getByText('Conexão indisponível')).toBeVisible()
     await user.click(account('ana'))
     expect(screen.getByRole('button', { name: 'Iniciar 1 sessão' })).toHaveAttribute('aria-disabled', 'true')

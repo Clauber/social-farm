@@ -1,4 +1,4 @@
-// Ponte MCP privada de uma única execução. O Codex não recebe um terminal.
+// Ponte MCP privada de uma única execução. A IA não recebe um terminal.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync, renameSync, existsSync, statSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -19,7 +19,7 @@ const instagram = platform === 'instagram'
 const android = system === 'android'
 const device = deviceCommand({ system, serial: serial || null }, import.meta.dirname)
 process.chdir(directory)
-// A fila usa este número para encerrar a ponte se o Codex cair.
+// A fila usa este número para encerrar a ponte se a IA cair.
 writeFileSync('ponte.pid', String(process.pid))
 const progress = { started: 0, platform, handle, likes: [], comments: [], searches: [], videos: [], events: [], warning: '' }
 // Ao retomar, a fila deixa aqui o que já foi feito.
@@ -39,7 +39,7 @@ const check = () => {
   if (existsSync('stop') || progress.warning) throw Error(progress.warning || 'Execução interrompida.')
 }
 const fail = (issue) => {
-  // A fila registra a tentativa com esse motivo. Cada chamada já fica no log do Codex.
+  // A fila registra a tentativa com esse motivo. Cada chamada já fica no log do agente.
   progress.issue = { ...issue, at: Date.now() }
   save()
   throw Error(issue.message)

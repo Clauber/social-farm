@@ -145,7 +145,7 @@ const screenshot = async (_flag, file) => {
   if (start < 0) throw problem('screenshot_failed', 'O Android não devolveu a imagem da tela.')
   const data = image.subarray(start)
   writeFileSync(file, data)
-  // Dois pixels por ponto, como no iPhone: basta para ler a tela e pesa menos para o Codex.
+  // Dois pixels por ponto, como no iPhone: basta para ler a tela e pesa menos para a IA.
   const height = Math.round((data.readUInt32BE(20) / scale) * 2)
   if (height < data.readUInt32BE(20)) await run('sips', ['--resampleHeight', String(height), file], { timeout: 8000 })
   return {}

@@ -1,6 +1,7 @@
 import { SmartphoneIcon } from 'lucide-react'
-import { Fragment, type ReactNode, useId, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { type Control, useController, useWatch } from 'react-hook-form'
+import { ChoiceField } from '@/components/form/choice-field'
 import { DialogForm } from '@/components/form/form-dialog'
 import { MinutesField } from '@/components/form/minutes-field'
 import { TextareaField } from '@/components/form/text-field'
@@ -10,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { FieldDescription, FieldError, FieldSet, FieldTitle } from '@/components/ui/field'
+import { type AgentId, type AgentProblems, agentIds, agents } from '@/lib/agent'
 import { type PhoneAccount, defaultPrompt } from '@/lib/iphone'
 import { accountLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -100,22 +102,25 @@ const navigationTime = (count: number, values: Pick<PhoneSessionInput, 'minutes'
   return from === to ? `${from} min de navegação` : `${from} a ${to} min de navegação`
 }
 
-type Connection = 'checking' | 'ready' | 'unavailable'
+const agentOptions = agentIds.map((value) => ({ value, label: agents[value].name }))
 
-const connectionLabels: Record<Connection, string> = {
-  checking: 'Verificando Codex CLI…',
-  ready: 'Codex CLI conectado',
-  unavailable: 'Conexão indisponível',
+const connectionLabel = (agent: AgentId, problem: string | undefined): string => {
+  if (problem === undefined) return 'Verificando a conexão…'
+  return problem ? 'Conexão indisponível' : `${agents[agent].name} conectado`
 }
+
+/** Quando o próprio painel falha, nenhuma IA pode ser usada. */
+const everyAgent = (problem: string): AgentProblems => ({ codex: problem, claude: problem })
 
 interface PhoneSessionFormProps {
   accounts: PhoneAccount[]
-  connection: Connection
+  /** Nulo enquanto o painel confere as conexões. */
+  problems: AgentProblems | null
   onStarted: () => void
 }
 
-const PhoneSessionForm = ({ accounts, connection, onStarted }: PhoneSessionFormProps): ReactNode => {
-  const { batch, busy, error, send } = usePhoneQueue()
+const PhoneSessionForm = ({ accounts, problems, onStarted }: PhoneSessionFormProps): ReactNode => {
+  const { batch, busy, send } = usePhoneQueue()
   const form = useActionForm({
     schema: phoneSessionSchema,
     defaultValues: {
@@ -123,27 +128,43 @@ const PhoneSessionForm = ({ accounts, connection, onStarted }: PhoneSessionFormP
       minutes: batch?.minutes ?? 10,
       maxMinutes: batch ? batch.maxMinutes ?? '' : 15,
       prompt: batch?.prompt ?? defaultPrompt,
+      agent: batch?.agent ?? 'codex',
     },
     action: (values) => send({ action: 'start', ...values }),
     onSuccess: onStarted,
   })
   const [ids, minutes, maxMinutes] = useWatch({ control: form.control, name: ['ids', 'minutes', 'maxMinutes'] })
+  const { field: { value: agent = 'codex', onChange: chooseAgent }, fieldState: { isDirty: agentChosen } } =
+    useController({ control: form.control, name: 'agent' })
+  const problem = problems?.[agent]
   const count = ids.length
+
+  // Na primeira sessão, quem só conectou uma das IAs já a encontra marcada. Depois, vale a escolha da pessoa.
+  const suggested = useRef(false)
+  useEffect(() => {
+    if (!problems || suggested.current) return
+    suggested.current = true
+    if (batch || agentChosen || !problems[agent]) return
+    const ready = agentIds.find((id) => !problems[id])
+    if (ready) chooseAgent(ready)
+  }, [problems, batch, agent, agentChosen, chooseAgent])
+
   return (
     <DialogForm
       form={form}
-      disabled={connection !== 'ready' || count === 0 || busy}
+      disabled={problem !== '' || count === 0 || busy}
       submitLabel={submitLabel(count)}
     >
       <AccountsField control={form.control} accounts={accounts} />
+      <ChoiceField control={form.control} name="agent" label="Quem conduz a sessão" options={agentOptions} />
       <MinutesField control={form.control} />
       <TextareaField control={form.control} name="prompt" label="Prompt de conteúdo" className="min-h-28" />
-      <FieldDescription>O Codex recebe leituras e capturas dos apps selecionados. Comentários exigem sua aprovação em até 45 segundos.</FieldDescription>
+      <FieldDescription>O {agents[agent].name} recebe leituras e capturas dos apps selecionados. Comentários exigem sua aprovação em até 45 segundos.</FieldDescription>
       <div className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
-        <span role="status">{connectionLabels[connection]}</span>
+        <span role="status">{connectionLabel(agent, problem)}</span>
         <span className="tabular-nums">{navigationTime(count, { minutes, maxMinutes })}</span>
       </div>
-      {connection === 'unavailable' && <FieldError>{error}</FieldError>}
+      {problem && <FieldError>{problem}</FieldError>}
     </DialogForm>
   )
 }
@@ -155,13 +176,14 @@ interface StartPhoneSessionProps {
 export const StartPhoneSession = ({ accounts }: StartPhoneSessionProps): ReactNode => {
   const { active, busy, check } = usePhoneQueue()
   const [open, setOpen] = useState(false)
-  const [connection, setConnection] = useState<Connection>('checking')
+  const [problems, setProblems] = useState<AgentProblems | null>(null)
 
   const toggle = async (next: boolean): Promise<void> => {
     setOpen(next)
     if (!next) return
-    setConnection('checking')
-    setConnection((await check()).ok ? 'ready' : 'unavailable')
+    setProblems(null)
+    const result = await check()
+    setProblems(result.ok ? result.value.agents ?? everyAgent('O painel não informou as conexões. Reinicie o painel.') : everyAgent(result.error))
   }
 
   return (
@@ -171,7 +193,7 @@ export const StartPhoneSession = ({ accounts }: StartPhoneSessionProps): ReactNo
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>Nova sessão</DialogTitle></DialogHeader>
-        <PhoneSessionForm accounts={accounts} connection={connection} onStarted={() => setOpen(false)} />
+        <PhoneSessionForm accounts={accounts} problems={problems} onStarted={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   )
