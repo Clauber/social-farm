@@ -5,8 +5,13 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-heading: var(--font-sans);
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+  --font-heading: 'Plus Jakarta Sans Variable', var(--font-sans);
+  --shadow-card: 0 0 0 1px var(--border), 0 1px 3px #15213a08;
+  --shadow-card-hover: 0 0 0 1px var(--input), 0 3px 10px #182a490d;
+  --shadow-control: 0 1px 2px #15213a0a;
+  --shadow-dialog: 0 12px 40px -8px #0f172a26, 0 4px 12px -4px #0f172a14;
+  --ease-soft: cubic-bezier(0.2, 0, 0, 1);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -39,6 +44,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   /* Cores do painel: aquecimento, conta que esfriou e atenção. */
+  --color-success: var(--success);
   --color-warm: var(--warm);
   --color-cold: var(--cold);
   --color-attention: var(--attention);
@@ -53,41 +59,42 @@
 
 :root {
   color-scheme: light;
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.51 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.53 0.21 27.3);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.87 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.53 0.215 262.9);
-  --chart-2: oklch(0.71 0.14 254.6);
-  --chart-3: oklch(0.55 0.18 38.4);
-  --chart-4: oklch(0.52 0.08 245);
-  --chart-5: oklch(0.708 0 0);
-  --sidebar: oklch(0.97 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.922 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.905 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-  --warm: oklch(0.55 0.18 38.4);
-  --cold: oklch(0.52 0.08 245);
-  --attention: oklch(0.52 0.125 58);
+  --radius: 0.5rem;
+  --background: #f8f9fb;
+  --foreground: #191f2d;
+  --card: #fff;
+  --card-foreground: var(--foreground);
+  --popover: #fff;
+  --popover-foreground: var(--foreground);
+  --primary: #315ee7;
+  --primary-foreground: #fff;
+  --secondary: #eef1f7;
+  --secondary-foreground: #38445b;
+  --muted: #f1f3f7;
+  --muted-foreground: #616c80;
+  --accent: #edf2ff;
+  --accent-foreground: #264fc8;
+  --destructive: #bd3645;
+  --border: #e3e7ee;
+  --input: #d5dbe5;
+  --ring: #436ee9;
+  --chart-1: #4e74de;
+  --chart-2: #8da5ef;
+  --chart-3: var(--warm);
+  --chart-4: var(--cold);
+  --chart-5: var(--muted-foreground);
+  --sidebar: #fff;
+  --sidebar-foreground: #384255;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --success: #147554;
+  --warm: #a35310;
+  --cold: #22649f;
+  --attention: #92560c;
 }
 
 .dark {
@@ -123,6 +130,7 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --success: oklch(0.78 0.14 162);
   --warm: oklch(0.72 0.17 47);
   --cold: oklch(0.74 0.08 240);
   --attention: oklch(0.8 0.13 75);
@@ -133,8 +141,21 @@
   html { @apply font-sans antialiased; }
   body { @apply bg-background text-foreground; }
   h1, h2, h3 { text-wrap: balance; }
-  p { text-wrap: pretty; }
+  p, li { text-wrap: pretty; }
+  button, a, summary {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :is(a, button, summary):focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   :is(button, [role='button']):not(:disabled, [aria-disabled='true']), summary { cursor: pointer; }
+}
+
+@utility panel {
+  @apply rounded-2xl bg-card text-card-foreground shadow-card;
+}
+
+@utility section-title {
+  @apply font-heading text-lg leading-tight font-bold tracking-[-0.025em];
 }
 
 @utility photo-edge {

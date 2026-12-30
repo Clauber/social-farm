@@ -30,12 +30,7 @@ export const WarmupAccountPage = (): ReactNode => {
       tabTitle={`Aquecimento · ${accountLabel(account)} · Social Farm`}
       parent={{ href: '/aquecimento', label: 'Aquecimento' }}
     >
-      <PersonaHeader
-        persona={persona}
-        portrait={portrait}
-        warmups={personaWarmups}
-        currentPath={`/aquecimento/${account.id}`}
-      />
+      <PersonaHeader persona={persona} portrait={portrait} warmups={personaWarmups} currentPath={`/aquecimento/${account.id}`} />
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex-[1_1_15rem]"><h2>{explainWarmup(assessment, rule, marked, account.platform)}</h2></CardTitle>
@@ -50,7 +45,7 @@ export const WarmupAccountPage = (): ReactNode => {
         </CardContent>
       </Card>
       {sessions.length === 0 ? (
-        <Empty className="border">
+        <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon"><FlameIcon /></EmptyMedia>
             <EmptyTitle>Registre o primeiro aquecimento para começar o relatório.</EmptyTitle>

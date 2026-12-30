@@ -25,13 +25,13 @@ const useParam = (name: string): ((value: string) => void) => {
 export const SegmentedFilter = ({ name, label, value, options }: FilterProps): ReactNode => {
   const setParam = useParam(name)
   return (
-    <ToggleGroup aria-label={label} spacing={0} value={[value]} onValueChange={([next]) => next && setParam(next)} className="rounded-lg bg-muted p-[3px]">
+    <ToggleGroup aria-label={label} spacing={0} value={[value]} onValueChange={([next]) => next && setParam(next)} className="w-full rounded-[10px] bg-foreground/[0.055] p-1 @xl/main:w-fit">
       {options.map((option) => (
         <ToggleGroupItem
           key={option.value}
           value={option.value}
           size="sm"
-          className="rounded-md! px-3! text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+          className="h-9 flex-1 rounded-md! px-2! text-[13px] font-semibold text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-control @sm/main:px-3! md:h-8"
         >
           {option.label}
         </ToggleGroupItem>

@@ -50,6 +50,18 @@ adb devices
 node scripts/android.mjs --serial SERIAL read
 ```
 
+## Atualização pela tela
+
+O botão **Atualizações** compara a `main` deste Mac com a do GitHub. Cada PR aparece para todo mundo assim que entra na `main`, com o título dela sem o prefixo (`feat(ui): refina o visual` vira "Refina o visual"). Escreva o título pensando em quem usa o painel. PR aberta não aparece.
+
+| Arquivo | O que faz |
+| --- | --- |
+| `src/server/update.ts` | Consulta o GitHub, lista as mudanças e diz o que impede a atualização |
+| `scripts/painel.mjs` | Abre o Vite em `pnpm dev` e `pnpm start`; fecha e reabre quando a tela pede |
+| `scripts/atualizar.mjs` | Com o painel fechado, traz os arquivos, instala as dependências e volta atrás se falhar |
+
+O botão só atualiza na branch `main`, sem commits próprios e sem fila de sessões ativa. Se `src/server/db.ts` mudou, o banco é copiado antes para `data/ugc-antes-da-atualizacao.db`.
+
 ## Verificação
 
 ```bash

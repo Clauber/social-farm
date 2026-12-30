@@ -32,6 +32,9 @@ app.get('/api/telas/aquecimento', () => screen(warmupScreen()))
 app.get('/api/telas/aparelhos', async () => screen(await devicesScreen()))
 app.get('/api/telas/aquecimento/:id', ({ req }) => screen(warmupAccountScreen(req.param('id'))))
 
+/** Muda quando o painel fecha e abre de novo; a tela usa para saber que a atualização terminou. */
+app.get('/api/processo', () => Response.json({ pid: process.pid }))
+
 /** Toda função exportada por `actions.ts` fica disponível aqui, só para as páginas do próprio painel. */
 app.post('/api/acoes/:name', async ({ req }) => {
   if (req.header('sec-fetch-site') !== 'same-origin') return reject(403, 'Origem não permitida.')

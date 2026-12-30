@@ -9,8 +9,8 @@ interface PhotoPickerProps extends Omit<ComponentProps<'input'>, 'type' | 'onCha
 /** O campo de arquivo cobre a área toda, transparente: assim o navegador aceita clique, teclado e arrastar. */
 export const PhotoPicker = ({ onPick, className, children, ...props }: PhotoPickerProps): ReactNode => (
   <div className={cn(
-    'relative flex size-full items-center justify-center gap-2 rounded-md border border-dashed border-input text-sm font-medium text-muted-foreground transition-colors duration-150',
-    'hover:bg-muted hover:text-foreground has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-aria-invalid:border-destructive has-disabled:pointer-events-none has-disabled:opacity-50 [&_svg]:size-4',
+    'relative flex size-full items-center justify-center gap-2 rounded-lg border border-dashed border-primary/30 bg-accent/40 text-sm font-semibold text-primary transition-colors duration-150',
+    'hover:border-primary hover:bg-accent hover:text-accent-foreground has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-aria-invalid:border-destructive has-disabled:pointer-events-none has-disabled:opacity-50 [&_svg]:size-4',
     className,
   )}>
     {children}

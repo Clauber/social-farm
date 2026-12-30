@@ -68,14 +68,16 @@ const AccountsField = ({ control, accounts }: AccountsFieldProps): ReactNode => 
               </div>
             )}
             {group.accounts.map(({ id, platform, handle, reason, today }) => (
-              <label key={id} className={cn('flex min-h-11 items-center gap-3 px-3 has-data-checked:bg-muted', reason ? 'text-muted-foreground' : 'cursor-pointer hover:bg-muted/50')}>
+              <label key={id} className={cn('flex min-h-11 items-center gap-3 px-3 py-2 has-data-checked:bg-accent', reason ? 'text-muted-foreground' : 'cursor-pointer hover:bg-muted/50')}>
             <Checkbox
               disabled={reason !== ''}
               checked={selected.includes(id)}
               onCheckedChange={(checked) => field.onChange(checked ? [...selected, id] : selected.filter((other) => other !== id))}
             />
-            <span className="min-w-0 flex-1 truncate font-medium">{accountLabel({ platform, handle })}</span>
-            <span className="text-xs text-muted-foreground">{reason || (today > 0 && '1 sessão hoje')}</span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+              <span className="font-medium wrap-anywhere">{accountLabel({ platform, handle })}</span>
+              <span className="text-xs text-muted-foreground empty:hidden">{reason || (today > 0 && '1 sessão hoje')}</span>
+            </span>
           </label>
             ))}
           </Fragment>

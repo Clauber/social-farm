@@ -1,8 +1,14 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-// Cores de fundo infinito de estúdio, para quem ainda não tem foto.
-const backdrops = ['#e8794a', '#7fb2df', '#8c9a5b', '#dd8ea4', '#dcae44', '#a596d8']
+const backdrops = [
+  'bg-[#f5eae5] text-[#84563f]',
+  'bg-[#e6edfa] text-[#395e99]',
+  'bg-[#e1f1ed] text-[#246b61]',
+  'bg-[#f6e8ef] text-[#944964]',
+  'bg-[#f6efdf] text-[#846124]',
+  'bg-[#edeafa] text-[#655498]',
+]
 
 interface PortraitProps {
   personaId: number
@@ -19,9 +25,12 @@ export const Portrait = ({ personaId, name, file, className }: PortraitProps): R
     <div
       role="img"
       aria-label={`${name}, sem foto`}
-      style={{ backgroundColor: backdrops[personaId % backdrops.length] }}
-      className={cn('photo-edge flex size-full items-center justify-center overflow-hidden [container-type:size]', className)}
+      className={cn(
+        'flex size-full items-center justify-center overflow-hidden [container-type:size]',
+        backdrops[personaId % backdrops.length],
+        className,
+      )}
     >
-      <span aria-hidden className="text-[48cqmin] leading-none font-semibold text-black/75 uppercase">{name.trim().charAt(0)}</span>
+      <span aria-hidden className="font-heading text-[41cqmin] leading-none font-semibold uppercase">{name.trim().charAt(0)}</span>
     </div>
   )

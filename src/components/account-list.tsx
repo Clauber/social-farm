@@ -66,7 +66,7 @@ export const AccountList = ({ personaId, accounts, devices }: AccountListProps):
             <li key={account.id} className="flex items-start justify-between gap-2 py-3 first:pt-0 last:pb-0">
               <div className="min-w-0">
                 <a href={profileUrl(account)} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 font-medium underline-offset-4 hover:underline">
-                  <span className="truncate">{accountLabel(account)}</span><ArrowUpRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="wrap-anywhere">{accountLabel(account)}</span><ArrowUpRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 </a>
                 {account.platform === 'tiktok' && <p className="text-muted-foreground tabular-nums">
                   {syncing.has(account.id) ? 'Lendo o TikTok…' : account.followers === null ? 'Ainda sem dados' : `${formatCount(account.followers)} seguidores`}

@@ -10,15 +10,16 @@
   },
   "scripts": {
     "configurar": "node scripts/configurar.mjs",
-    "dev": "node scripts/ensure-yt-dlp.mjs && vite",
+    "dev": "node scripts/painel.mjs dev",
     "build": "vite build && vite build --ssr src/server/app.ts --outDir dist/server",
-    "start": "node scripts/ensure-yt-dlp.mjs && pnpm build && vite preview",
+    "start": "node scripts/painel.mjs start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
-    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource-variable/figtree": "6.0.0",
+    "@fontsource-variable/plus-jakarta-sans": "6.0.1",
     "@hono/node-server": "^2.2.0",
     "@hookform/resolvers": "^7.0.34",
     "agent-device": "0.22.21",

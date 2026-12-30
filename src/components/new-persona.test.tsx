@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AppSidebar } from '@/components/app-sidebar'
+import { SyncProvider } from '@/components/sync-provider'
+import { SidebarProvider } from '@/components/ui/sidebar'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { renderAt } from '@/test/render-at'
 
 const dir = mkdtempSync(path.join(tmpdir(), 'ugc-persona-'))
@@ -30,7 +34,8 @@ const submit = (): HTMLElement => screen.getByRole('button', { name: 'Criar pers
 describe('Nova persona', () => {
   store.insertAccount(store.insertPersona('Nina', ''), 'nina')
 
-  connectPanelServer()
+  beforeEach(connectPanelServer)
+  afterEach(() => vi.unstubAllGlobals())
   afterAll(() => rmSync(dir, { recursive: true }))
 
   it('começa no nome e mostra o erro no campo certo, sem chamar o servidor', async () => {
@@ -77,6 +82,32 @@ describe('Nova persona', () => {
     const photos = store.listPhotos().filter(({ personaId }) => personaId === persona?.id)
     expect(photos.map(({ isMain }) => isMain)).toEqual([true, false])
     expect(photos.every(({ file }) => existsSync(path.join(dir, 'media', file)))).toBe(true)
+  })
+
+  it('no celular, fecha o menu ao abrir a persona criada por ele', async () => {
+    vi.stubGlobal('innerWidth', 390)
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const user = userEvent.setup()
+    const { address } = renderAt(
+      <TooltipProvider>
+        <SyncProvider staleAccountIds={[]}>
+          <SidebarProvider>
+            <AppSidebar navigation={{ personas: [], pendingToday: 0 }} />
+          </SidebarProvider>
+        </SyncProvider>
+      </TooltipProvider>,
+      '/aquecimento',
+    )
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    await user.click(screen.getByRole('button', { name: 'Nova persona' }))
+    await user.click(submit())
+    expect(await screen.findByText('Escreva o nome da persona.')).toBeVisible()
+    expect(address()).toBe('/aquecimento')
+    await user.type(screen.getByLabelText('Nome'), 'Lia')
+    await user.click(submit())
+    await waitFor(() => expect(address()).toMatch(/^\/personas\/\d+$/))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Menu' })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('mantém o que foi digitado quando o servidor quebra', async () => {

@@ -24,6 +24,12 @@ Na Social Farm, uma **persona** reúne os perfis de um criador. A Lia tem um ún
 
 Você cria as contas e publica os vídeos nos próprios aplicativos. [Veja como criar seus perfis](https://gabrielbuzzi.com/farm/presente/).
 
+> **Quer atrair clientes para o seu SaaS com vídeos?**
+>
+> Gabriel Buzzi ensina a combinar conteúdo orgânico, vídeos de criadores (UGC) e anúncios para divulgar seu produto.
+>
+> [Conheça o curso **SaaS do Zero à Escala**](https://gabrielbuzzi.com/aplicativos?utm_source=social_farm&utm_medium=referral&utm_campaign=saas_do_zero_a_escala&utm_content=readme) · 883 alunos · 44 aulas
+
 ## Começar
 
 O painel roda no **Mac**, sem cadastro. O celular e o Codex são opcionais.
@@ -71,6 +77,19 @@ Deixe o Terminal aberto. Para encerrar o painel, pressione **Control + C**. Nas 
 
 ```bash
 cd ~/social-farm
+pnpm dev
+```
+
+## Atualizar
+
+Quando houver novidade, um número aparece em **Atualizações**, no fim da barra lateral. Clique ali, veja o que mudou e escolha **Atualizar agora**. O painel fecha, instala a versão nova e volta sozinho. Seus dados continuam em `data/`.
+
+Se você instalou antes de esse botão existir, encerre o painel com **Control + C** e atualize uma vez pelo Terminal.
+
+```bash
+cd ~/social-farm
+git pull
+pnpm install
 pnpm dev
 ```
 
@@ -188,7 +207,7 @@ Abra **Aparelhos** e edite o celular, ou abra a persona e escolha o aparelho emb
 
 O painel só aceita conexões deste Mac. Ele não pede nem guarda senhas das redes ou credenciais do Codex.
 
-Fora das [sessões no celular](#sessões-no-celular), a Farm acessa o TikTok para ler perfis públicos e o GitHub para baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
+Fora das [sessões no celular](#sessões-no-celular), a Farm acessa o TikTok para ler perfis públicos e o GitHub para procurar atualizações do painel, baixar o leitor de vídeos e atualizá-lo a cada 14 dias.
 
 **Para fazer uma cópia de segurança**, pare a fila de sessões, encerre o painel e copie a pasta `data/` inteira para um local seguro. Ela guarda as personas, fotos, métricas e o histórico. O Git ignora essa pasta.
 

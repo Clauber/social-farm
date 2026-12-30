@@ -42,7 +42,7 @@ const DeviceRow = ({ device, accounts }: DeviceRowProps): ReactNode => {
         <h3 className="truncate font-medium">{name}</h3>
         <p className="flex items-center gap-2 text-muted-foreground">
           {name !== systems[system].name && <span>{systems[system].name}</span>}
-          <span className="flex items-center gap-1.5"><span aria-hidden className={cn('size-2 rounded-full', ready ? 'bg-warm' : 'bg-foreground/25')} />{ready ? 'Conectado' : connected ? 'Precisa de atenção' : 'Desconectado'}</span>
+          <span className="flex items-center gap-1.5"><span aria-hidden className={cn('size-2 rounded-full', ready ? 'bg-primary' : 'bg-foreground/25')} />{ready ? 'Conectado' : connected ? 'Precisa de atenção' : 'Desconectado'}</span>
         </p>
         {problem && <p className="mt-1 text-pretty text-destructive">{problem}</p>}
         <p className="mt-1.5 text-pretty wrap-anywhere">
