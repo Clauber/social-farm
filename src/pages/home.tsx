@@ -16,7 +16,7 @@ import type { PersonaOverview } from '@/server/overview'
 import type { HomeScreen } from '@/server/screens'
 
 const TITLE = 'Visão geral'
-const TAB_TITLE = 'Social Farming'
+const TAB_TITLE = 'Social Farm'
 const TOP_VIDEOS = 6
 
 const NoPersonas = (): ReactNode => (

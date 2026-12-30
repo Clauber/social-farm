@@ -27,7 +27,7 @@ export const WarmupAccountPage = (): ReactNode => {
   return (
     <Page
       title={persona.name}
-      tabTitle={`Aquecimento · ${accountLabel(account)} · Social Farming`}
+      tabTitle={`Aquecimento · ${accountLabel(account)} · Social Farm`}
       parent={{ href: '/aquecimento', label: 'Aquecimento' }}
     >
       <PersonaHeader

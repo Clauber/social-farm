@@ -1,4 +1,4 @@
-# Social Farming
+# Social Farm
 
 Painel local para acompanhar personas de UGC e aquecer contas do TikTok e do Instagram.
 
@@ -9,8 +9,8 @@ Roda inteiro no seu Mac, sem deploy e sem cadastro. O desempenho das contas do T
 Você precisa de um Mac, do [Node.js 24](https://nodejs.org) ou mais novo e do [pnpm](https://pnpm.io/installation).
 
 ```bash
-git clone https://github.com/gabrielbuzziv/social-farming.git
-cd social-farming
+git clone https://github.com/gabrielbuzziv/social-farm.git
+cd social-farm
 pnpm install
 pnpm dev
 ```

@@ -1,4 +1,4 @@
-# Social Farming
+# Social Farm
 
 Painel local, sem deploy e sem login. Veja o README para o funcionamento.
 
