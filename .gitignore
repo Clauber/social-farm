@@ -1,0 +1,21 @@
+node_modules
+dist
+*.tsbuildinfo
+.DS_Store
+
+# Dados e pesquisas de quem usa o painel. Nunca publique estas pastas.
+/bin
+/data
+/outputs
+*.db
+*.db-shm
+*.db-wal
+
+# Segredos e configurações pessoais
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+CLAUDE.local.md
+*.log
