@@ -2,7 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router/dom'
 import { router } from '@/router'
-import '@fontsource-variable/geist'
+import '@fontsource-variable/figtree'
+import '@fontsource-variable/plus-jakarta-sans'
 import '@/globals.css'
 
 const root = document.getElementById('root')

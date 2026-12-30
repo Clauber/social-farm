@@ -38,18 +38,19 @@ export const PersonaHeader = ({ persona, portrait, warmups, currentPath }: Perso
     })),
   ]
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex items-start gap-4 @xl/main:gap-5">
-        <div className={cn('h-25 w-20 shrink-0 overflow-hidden rounded-xl @xl/main:h-30 @xl/main:w-24', persona.status === 'paused' && 'opacity-70 grayscale')}>
+    <div className={cn('panel flex flex-col gap-4 px-4 pt-4 @xl/main:px-5 @xl/main:pt-5', tabs.length === 1 && 'pb-5')}>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 @xl/main:items-start @xl/main:gap-x-5">
+        <div className={cn('h-16 w-13 overflow-hidden rounded-xl @xl/main:row-span-2 @xl/main:h-24 @xl/main:w-20', persona.status === 'paused' && 'opacity-70 grayscale')}>
           <Portrait personaId={persona.id} name={persona.name} file={portrait} className="rounded-xl" />
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-2 py-1">
-          <h1 className="text-xl leading-tight font-semibold tracking-tight wrap-break-word @xl/main:text-2xl @3xl/main:text-3xl">{persona.name}</h1>
+        <h1 className="font-heading text-xl leading-tight font-bold tracking-[-0.03em] wrap-anywhere @xl/main:self-end @xl/main:text-2xl">{persona.name}</h1>
+        <PersonaActions persona={persona} />
+        <div className="col-span-full flex min-w-0 flex-col gap-2 empty:hidden @xl/main:col-span-2 @xl/main:col-start-2">
           <ul className="flex flex-col gap-1.5">
             {warmups.map(({ account, assessment }) => (
               <li key={account.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <a href={profileUrl(account)} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-                  <span className="truncate">{accountLabel(account)}</span><ArrowUpRightIcon aria-hidden className="size-4 shrink-0" />
+                <a href={profileUrl(account)} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-primary hover:underline">
+                  <span className="wrap-anywhere">{accountLabel(account)}</span><ArrowUpRightIcon aria-hidden className="size-4 shrink-0" />
                 </a>
                 <WarmupBadge state={assessment.state} />
               </li>
@@ -57,22 +58,21 @@ export const PersonaHeader = ({ persona, portrait, warmups, currentPath }: Perso
           </ul>
           {persona.status === 'paused' && <Badge variant="secondary">Pausada</Badge>}
         </div>
-        <PersonaActions persona={persona} />
       </div>
       {tabs.length > 1 && (
-        <nav aria-label={`Páginas de ${persona.name}`} className="flex flex-wrap gap-x-4 border-b @xl/main:gap-x-6">
+        <nav aria-label={`Páginas de ${persona.name}`} className="flex flex-wrap gap-x-3 border-t @xs/main:gap-x-4 @xl/main:gap-x-6">
           {tabs.map(({ href, label, showNetwork }) => (
             <Link
               key={href}
               to={href}
               aria-current={href === currentPath ? 'page' : undefined}
               className={cn(
-                'relative flex h-11 min-w-0 max-w-full items-center gap-1 text-sm font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground',
-                href === currentPath && 'text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-foreground',
+                'relative flex h-11 min-w-0 max-w-full items-center gap-1.5 text-sm font-semibold text-muted-foreground transition-colors duration-150 hover:text-primary',
+                href === currentPath && 'text-primary after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary',
               )}
             >
               {showNetwork && <>
-                <FlameIcon aria-hidden className="size-4 shrink-0 @xl/main:hidden" />
+                <FlameIcon aria-hidden className="hidden size-4 shrink-0 @xs/main:block @xl/main:hidden" />
                 <span className="sr-only @xl/main:not-sr-only">Aquecimento ·</span>
               </>}
               <span className="truncate">{label}</span>

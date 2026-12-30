@@ -5,7 +5,7 @@ import type { WarmupGlance, WarmupState } from '@/lib/warmup'
 const colors: Record<WarmupState, string> = {
   not_started: 'stroke-transparent',
   warming: 'stroke-warm',
-  warm: 'stroke-warm',
+  warm: 'stroke-success',
   cooled: 'stroke-cold',
   warning: 'stroke-destructive',
 }

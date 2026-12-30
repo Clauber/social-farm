@@ -6,53 +6,56 @@ import {
   Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 import { buttonVariants } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
 import { cn } from '@/lib/utils'
 
 interface PageProps {
   title: string
   /** Título da aba do navegador, quando o da página não basta. */
   tabTitle?: string
-  /** Lista de onde esta página faz parte. Com ela, o título vira caminho, aparece o botão de voltar e quem chama põe o `h1` no conteúdo. */
+  /** Com a lista de origem, o título vira caminho e o h1 fica no perfil. */
   parent?: PageLink
-  /** Botões do canto direito. */
   actions?: ReactNode
+  period?: ReactNode
   children: ReactNode
 }
 
-/** Moldura de toda página: barra do topo e área de conteúdo, que os filhos medem com `@container/main`. */
-export const Page = ({ title, tabTitle = `${title} · Social Farm`, parent, actions, children }: PageProps): ReactNode => {
+export const Page = ({ title, tabTitle = `${title} · Social Farm`, parent, actions, period, children }: PageProps): ReactNode => {
   const back = useListOrigin(parent)
   return (
-    <div className="@container/main flex flex-1 flex-col">
+    <div className="@container/main mx-auto flex w-full max-w-[90rem] flex-col gap-5 px-3 pt-5 pb-10 min-[360px]:px-4 sm:gap-6 sm:px-6 sm:pt-7 lg:px-8 2xl:px-10">
       <title>{tabTitle}</title>
-      <header className="flex min-h-14 flex-wrap items-center gap-2 border-b px-4 py-2">
-        <SidebarTrigger className="-ml-1" />
-        <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
+      <header className="flex flex-wrap items-center gap-3 @3xl/main:gap-x-5">
         {back ? (
-          <Breadcrumb className="min-w-0 flex-[1_1_12rem]">
-            <BreadcrumbList className="flex-nowrap">
-              <BreadcrumbItem className="shrink-0"><BreadcrumbLink render={<Link to={back.href} />}>{back.label}</BreadcrumbLink></BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem className="min-w-0"><BreadcrumbPage className="truncate">{title}</BreadcrumbPage></BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-        ) : <h1 className="font-medium">{title}</h1>}
-        {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
-      </header>
-      <div className="mx-auto flex w-full max-w-[90rem] flex-1 flex-col gap-6 p-4 @3xl/main:p-6">
-        {back && (
-          <Link
-            to={back.href}
-            aria-label={`Voltar para ${back.label}`}
-            className={cn(buttonVariants({ variant: 'ghost' }), '-mt-2 -mb-3 -ml-2 self-start pl-2 text-muted-foreground')}
-          >
-            <ArrowLeftIcon aria-hidden />Voltar
-          </Link>
+          <>
+            <Link
+              to={back.href}
+              aria-label={`Voltar para ${back.label}`}
+              className={buttonVariants({ variant: 'outline', size: 'icon' })}
+            >
+              <ArrowLeftIcon aria-hidden />
+            </Link>
+            <Breadcrumb className="min-w-0 flex-[1_1_8rem]">
+              <BreadcrumbList className="flex-nowrap font-medium">
+                <BreadcrumbItem className="shrink-0"><BreadcrumbLink render={<Link to={back.href} />}>{back.label}</BreadcrumbLink></BreadcrumbItem>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem className="min-w-0"><BreadcrumbPage className="truncate font-semibold">{title}</BreadcrumbPage></BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
+          </>
+        ) : (
+          <h1 className="font-heading text-[22px] leading-tight font-bold tracking-[-0.035em] @xl/main:text-[26px]">{title}</h1>
         )}
-        {children}
-      </div>
+        {period && <div className="order-last w-full @2xl/main:order-none @2xl/main:w-auto">{period}</div>}
+        {actions && (
+          <div className={cn(
+            'ml-auto flex flex-wrap items-center gap-2 empty:hidden @xl/main:gap-2.5',
+            !back && '@max-md/main:w-full @max-md/main:*:flex-auto',
+          )}>
+            {actions}
+          </div>
+        )}
+      </header>
+      {children}
     </div>
   )
 }

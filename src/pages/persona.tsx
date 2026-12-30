@@ -41,11 +41,11 @@ const Videos = ({ overview, sort }: VideosProps): ReactNode => {
   return (
     <section>
       <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-3">
-        <h2 className="font-medium">Vídeos</h2>
+        <h2 className="section-title">Vídeos</h2>
         {periodVideos.length > 1 && <SelectFilter name="videos" label="Ordenar vídeos" value={sort} options={videoSortOptions} />}
       </div>
       {periodVideos.length === 0 ? (
-        <Empty className="border">
+        <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon"><VideoIcon /></EmptyMedia>
             <EmptyTitle>{videos.length > 0 ? 'Nenhum vídeo postado neste período.' : 'Nenhum vídeo lido desta conta ainda.'}</EmptyTitle>
@@ -70,13 +70,17 @@ export const PersonaPage = (): ReactNode => {
   const hasMetrics = accounts.some(({ platform }) => platform === 'tiktok')
 
   return (
-    <Page title={persona.name} parent={{ href: `/?dias=${period}`, label: 'Visão geral' }} actions={<SyncButton accounts={accounts} />}>
+    <Page
+      title={persona.name}
+      parent={{ href: `/?dias=${period}`, label: 'Visão geral' }}
+      actions={<SyncButton accounts={accounts} compact />}
+    >
       <PersonaHeader persona={persona} portrait={portrait} warmups={warmups} currentPath={`/personas/${persona.id}`} />
-      <div className={cn('grid items-start gap-6', hasMetrics && '@5xl/main:grid-cols-[minmax(0,1fr)_20rem]')}>
+      <div className={cn('grid items-start gap-6', hasMetrics && '@4xl/main:grid-cols-[minmax(0,1fr)_18rem] @5xl/main:grid-cols-[minmax(0,1fr)_20rem]')}>
         {hasMetrics && (
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="@container/metrics flex min-w-0 flex-col gap-4">
             <SegmentedFilter name="dias" label="Período" value={period} options={periodOptions} />
-            <StatGroup className="@2xl/main:grid-cols-3 @3xl/main:grid-cols-5">
+            <StatGroup className="@md/metrics:grid-cols-3 @xl/metrics:grid-cols-5">
               <StatCard label="Seguidores" value={formatCount(followers)} change={growth} />
               <StatCard label="Vídeos postados" value={formatCount(summary.posts)} />
               <StatCard label="Views nos vídeos" value={formatCount(summary.views)} />
@@ -93,7 +97,7 @@ export const PersonaPage = (): ReactNode => {
             </Card>
           </div>
         )}
-        <aside className={cn('grid min-w-0 items-start gap-4 @2xl/main:grid-cols-2', hasMetrics && '@5xl/main:grid-cols-1')}>
+        <aside className={cn('grid min-w-0 items-start gap-4 @2xl/main:grid-cols-2', hasMetrics && '@4xl/main:grid-cols-1')}>
           <AccountList personaId={persona.id} accounts={accounts} />
           <PhotoGallery personaId={persona.id} photos={photos} />
           {persona.about && (

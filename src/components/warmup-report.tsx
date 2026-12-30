@@ -67,9 +67,9 @@ export const WarmupReport = ({ sessions, platform }: WarmupReportProps): ReactNo
     <div className="flex flex-col gap-5">
       {[...days.entries()].map(([day, entries]) => (
         <section key={day}>
-          <div className="mb-2 flex items-baseline justify-between gap-4 text-sm">
-            <h3 className="font-medium">{formatWeekday(new Date(`${day}T12:00`))}</h3>
-            <p className="text-muted-foreground tabular-nums">{formatMinutes(entries.reduce((total, { minutes }) => total + minutes, 0))}</p>
+          <div className="mb-3 flex items-baseline justify-between gap-4 text-sm">
+            <h3 className="font-heading text-base font-bold tracking-tight">{formatWeekday(new Date(`${day}T12:00`))}</h3>
+            <p className="shrink-0 font-semibold tabular-nums">{formatMinutes(entries.reduce((total, { minutes }) => total + minutes, 0))}</p>
           </div>
           <Card className="py-0"><ul className="divide-y">{entries.map((session) => <Session key={session.id} session={session} platform={platform} />)}</ul></Card>
         </section>
