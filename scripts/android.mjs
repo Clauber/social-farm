@@ -74,6 +74,16 @@ const look = async () => {
 
 const press = ({ x, y }, scale) => agent('press', String(Math.round(x * scale)), String(Math.round(y * scale)))
 
+const findUserActivity = async (bundle) => {
+  const users = [...(await shell('pm list users')).matchAll(/UserInfo\{(\d+):[^}]*\}\s+running/g)].map((m) => m[1])
+  for (const user of users) {
+    const out = String(await adb('shell', 'cmd', 'package', 'resolve-activity', '--user', user, '--brief', bundle)).replaceAll('\r', '')
+    const component = out.split('\n').map((line) => line.trim()).find((line) => /^[\w.]+\/[\w.$]+$/.test(line))
+    if (component) return { user, component }
+  }
+  return null
+}
+
 const launch = async (bundle, ...options) => {
   // Um pedido de permissão fica por cima do app. Recusar é a única resposta que a sessão pode dar.
   const { bundle: front } = await status()
@@ -83,8 +93,20 @@ const launch = async (bundle, ...options) => {
     if (deny) await agent('press', String(Math.round(deny.rect.x + deny.rect.width / 2)), String(Math.round(deny.rect.y + deny.rect.height / 2)))
     else await shell('input keyevent KEYCODE_BACK')
   }
+  const restart = options.includes('--restart')
   // O teclado auxiliar é o único que aceita acentos. O comando `close` devolve o teclado da pessoa.
-  await agent('open', bundle, '--test-ime', '--no-snapshot', ...(options.includes('--restart') ? ['--relaunch'] : []))
+  try {
+    await agent('open', bundle, '--test-ime', '--no-snapshot', ...(restart ? ['--relaunch'] : []))
+    return {}
+  } catch (error) {
+    if (!/No package found matching/i.test(error.message)) throw error
+  }
+  // Perfis de trabalho (como Island) instalam o app em um usuário Android secundário em execução.
+  const found = await findUserActivity(bundle)
+  if (!found) throw problem('agent_failed', `No package found matching "${bundle}".`)
+  if (restart) await adb('shell', 'am', 'force-stop', '--user', found.user, bundle)
+  await adb('shell', 'am', 'start', '--user', found.user, '-n', found.component)
+  await wait(1200)
   return {}
 }
 

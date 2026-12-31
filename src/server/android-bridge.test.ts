@@ -40,12 +40,19 @@ echo "adb $*" >> '${file('calls')}'
 case "$*" in
   *dumpsys*) echo "  topResumedActivity=ActivityRecord{1 u0 $(cat '${file('front')}')/.Main t9}"; echo "Physical density: 420"; echo "Override density: 320"; [ -f '${file('locked')}' ] && echo "isKeyguardShowing=true"; echo "  mWakefulness=Awake" ;;
   *'wm size'*) echo "Physical size: 1080x2400" ;;
+  *'pm list users'*) printf 'Users:\n\tUserInfo{0:Owner:c13} running\n\tUserInfo{10:Island:1030} running\n' ;;
+  *'resolve-activity --user 0'*) echo 'No activity found' ;;
+  *'resolve-activity --user 10'*) printf 'priority=0\n%s/.Main\n' '${PACKAGE}' ;;
 esac
 exit 0
 `, { mode: 0o700 })
   writeFileSync(file('agent.mjs'), `import fs from 'node:fs'
 const args = process.argv.slice(2)
 if (args[0] !== 'snapshot') fs.appendFileSync(${JSON.stringify(file('calls'))}, 'agent ' + args.slice(0, args.indexOf('--platform')).join(' ') + '\\n')
+if (args[0] === 'open' && fs.existsSync(${JSON.stringify(file('work-profile'))})) {
+  console.log(JSON.stringify({ success: false, error: { code: 'COMMAND_FAILED', message: 'No package found matching "' + args[1] + '"' } }))
+  process.exit(1)
+}
 const nodes = JSON.parse(fs.readFileSync(${JSON.stringify(file('nodes'))}, 'utf8'))
 console.log(JSON.stringify({ success: true, data: { nodes, viewport: { width: 1080, height: 2400 } } }))
 `)
@@ -113,4 +120,12 @@ it('recusa o pedido de permissão que cobre o app ao abrir de novo', async () =>
   ], permission)
   await call('abrir', { reiniciar: false })
   expect(calls().filter((line) => line.startsWith('agent'))).toEqual(['agent press 540 150', `agent open ${PACKAGE} --test-ime --no-snapshot`])
+}, 20_000)
+
+it('abre o app instalado em um perfil de trabalho Android quando não está no usuário principal', async () => {
+  writeFileSync(file('work-profile'), '')
+  show(own('nina.testa'))
+  expect(await call('abrir', { reiniciar: true })).toMatchObject({ rede: 'TikTok', segundosRestantes: null })
+  expect(calls()).toContain(`adb -s R5CT shell am force-stop --user 10 ${PACKAGE}`)
+  expect(calls()).toContain(`adb -s R5CT shell am start --user 10 -n ${PACKAGE}/.Main`)
 }, 20_000)
