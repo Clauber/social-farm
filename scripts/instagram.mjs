@@ -9,10 +9,12 @@ const accountHandle = (text) => accountRow.exec(text)?.[1]?.toLowerCase()
 const accountName = (e) => button(e) ? accountHandle(label(e)) : undefined
 const username = /^@?([a-z0-9._]{1,30})(?:, (?:mudar de conta|trocar de conta|alternar contas?|switch accounts?|nome de usuário|username))?$/i
 const header = (e) => !e.frame || e.frame.y < 140
-const login = /^(?:entrar|entrar no instagram|faça login|entrar com o facebook|log in|log in to instagram)$/i
-const warning = /confirme (?:que é você|sua identidade)|tente novamente mais tarde|restringimos|limitamos a frequência|ação bloqueada|suspendemos sua conta|comportamento automatizado|challenge required|try again later|we restrict|suspicious activity|account suspended|automated behavior/i
+export const addAccount = /^(?:adicionar conta(?: do instagram)?|add (?:instagram )?account)$/i
+const profileCounter = /^(?:publicações|seguidores|seguindo|posts|followers|following)$/i
+const login = /^(?:entrar|entrar no instagram|faça login|entrar com o facebook|(?:log in|sign in)(?: to instagram| with facebook)?)$/i
+const warning = /confirme (?:que é você|sua identidade)|tente novamente mais tarde|restringimos|limitamos a frequência|ação bloqueada|suspendemos sua conta|comportamento automatizado|challenge required|try again later|we restrict|suspicious activity|(?:account|your account is) (?:suspended|restricted)|we'?ve suspended your account|confirm (?:it'?s you|your identity)|automated behavio(?:u)?r/i
 
-export const isAccountPicker = (els) => els.some(accountName)
+export const isAccountPicker = (els) => els.some((e) => accountName(e) || (button(e) && addAccount.test(label(e))))
 
 export const matchesAccountTarget = (e, target) => {
   const name = accountName(e)
@@ -30,8 +32,9 @@ export const onProfile = (els) => {
 // Só o cabeçalho do próprio perfil serve de prova. Menções, bios e itens do seletor não servem.
 export const matchesProfile = (els, handle) => onProfile(els) && els.some((e) => {
   if (!header(e) || e.role === 'application') return false
-  const name = switcher.test(label(e)) ? e.value : label(e)
-  return username.exec(name ?? '')?.[1]?.toLowerCase() === handle
+  const text = label(e)
+  const name = switcher.test(text) ? e.value : text
+  return !profileCounter.test(text) && username.exec(name ?? '')?.[1]?.toLowerCase() === handle
 })
 
 // O perfil tem duas abas "Reels". Só a que fica na linha de "Perfil" abre o feed.
@@ -66,15 +69,16 @@ export const metaIntro = (els) => {
   return { gesture: `${x},${from},${x},${to}` }
 }
 
-const commentButton = /^(?:comentar|comentários|ver (?:todos os )?comentários|comments?)(?:$|,| \d)/i
+const commentButton = /^(?:comentar|comentários|ver (?:todos os )?comentários|comments?|view (?:all )?comments?)(?:$|,| \d)/i
 const reelLink = /^(?:(?:vídeo do |vídeo de |video )?reel|reel video) (?:de|by|from) /i
-const navigate = /^(?:perfil|meu perfil|profile|reels|início|feed principal|página inicial|home|explorar|explore|pesquisar|pesquisa|buscar|search|voltar|back|fechar|close|cancelar|cancel|mais|ocultar comentários)(?:$|,)/i
-const forbidden = /^(?:curtir|curtidos|descurtir|não curtir|remover curtida|seguir|seguindo|salvar|compartilhar|republicar|repostar|enviar|publicar|mensagem|responder|editar|sair|adicionar conta|like|liked|unlike|follow|save|share|repost|send|post|reply|log out)\b/i
+const metaSearch = /^(?:pesquisar com a meta ai|search with meta ai)$/i
+const navigate = /^(?:perfil|meu perfil|profile|reels|início|feed principal|página inicial|home|explorar|explore|pesquisar|pesquisa|buscar|search|voltar|back|fechar|close(?: comments)?|fechar comentários|cancelar|cancel|mais|ocultar comentários|hide comments|search and explore)(?:$|,)/i
+const forbidden = /^(?:curtir|curtidos|descurtir|não curtir|remover curtida|seguir|seguindo|salvar|compartilhar|republicar|repostar|enviar|publicar|mensagem|responder|editar|sair|adicionar conta|criar|direct|ajustes|configurações|like|liked|unlike|follow|following|save|share|repost|send|post|reply|create|add (?:instagram )?account|settings|messages?|log out|sign out|ask meta ai)\b/i
 
 // A grade de resultados usa miniaturas sem rótulo. O contador fica dentro da miniatura.
 const videoTile = (els, tile) => {
   if (tile.role !== 'other' || label(tile) || !tile.frame) return false
-  const results = els.some((e) => e.role === 'text' && label(e) === 'Posts') ||
+  const results = els.some((e) => e.role === 'text' && /^(?:publicações|posts)$/i.test(label(e))) ||
     els.some((e) => e.role === 'tab' && /^(?:para você|for you)$/i.test(label(e)))
   if (!results || !els.some((e) => e.role === 'search_field' && e.value)) return false
   const { x, y, w, h } = tile.frame
@@ -93,11 +97,11 @@ export const canNavigate = (els, hits, handle, started) => {
   }
   return hits.some((e) => {
     const text = label(e)
-    if (navigate.test(text) || e.role === 'search_field') return true
+    if (navigate.test(text) || e.role === 'search_field' || (e.role === 'text_field' && metaSearch.test(text))) return true
     if (started) return (commentButton.test(text) && !commentField(els)) ||
       (button(e) && (reelLink.test(text) || /^(?:vídeo de|video by) /i.test(text))) || videoTile(els, e)
-    if (switcher.test(text) || (onProfile(els) && header(e) && username.test(text))) return true
-    return username.exec(text)?.[1]?.toLowerCase() === handle
+    if (switcher.test(text) || (onProfile(els) && header(e) && !profileCounter.test(text) && username.test(text))) return true
+    return !profileCounter.test(text) && username.exec(text)?.[1]?.toLowerCase() === handle
   })
 }
 
@@ -113,28 +117,28 @@ export const isSearch = (els) => {
   const field = input(els)
   if (!field) return false
   if (field.role === 'search_field' || /^(?:pesquisar|buscar|search)$/i.test(label(field))) return true
-  return !!searchKey(els, '') && els.some((e) => e.role === 'text' && /^(?:pesquisar com a meta ai|search with meta ai)$/i.test(label(e)))
+  return !!searchKey(els, '') && els.some((e) => (e === field || e.role === 'text') && metaSearch.test(label(e)))
 }
 
 const likeButton = /^(?:curtir|like)(?: (?:o )?(?:reel|vídeo|video))?(?:$|,| \d)/i
-const undoLike = /^(?:descurtir|não curtir|remover curtida|unlike)\b/i
+const undoLike = /^(?:descurtir|não curtir|remover curtida|unlike|liked)\b/i
 const isLiked = (e) => undoLike.test(label(e)) || e.selected === true || /^(?:1|selecionado|selected)$/i.test(e.value)
-const authorLabel = /^(?:(?:vídeo do |vídeo de |video )?reel|vídeo|post|foto do perfil|perfil|reel video|profile picture) (?:de|by|from|of) @?([a-z0-9._]{0,29}[a-z0-9_])\.?(?:$|[,\s])/i
-const isVideo = (e) => e.role === 'video' || reelLink.test(label(e)) || /^vídeo de /i.test(label(e))
+const authorLabel = /^(?:(?:vídeo do |vídeo de |video )?reel|vídeo|video|post|foto do perfil|perfil|profile|reel video|profile picture) (?:de|by|from|of) @?([a-z0-9._]{0,29}[a-z0-9_])\.?(?:$|[,\s])/i
+const isVideo = (e) => e.role === 'video' || reelLink.test(label(e)) || /^(?:vídeo de|video by) /i.test(label(e))
   || (/^reels(?:$|,)/i.test(label(e)) && (header(e) || e.selected === true))
-  || /^(?:curtir|descurtir|like|unlike) (?:o )?(?:reel|vídeo|video)\b/i.test(label(e))
+  || /^(?:curtir|descurtir|like|unlike|liked) (?:o )?(?:reel|vídeo|video)\b/i.test(label(e))
 
 // Sem autor inequívoco e sem os controles do vídeo, não é seguro interagir.
 export const reel = (els) => {
   if (!els.some(isVideo) || onProfile(els) || els.some((e) => /^(?:patrocinado|sponsored|ao vivo|live)(?:$|,)/i.test(label(e)))) return
   const buttons = els.filter(button)
   const like = only(buttons.filter((e) => likeButton.test(label(e)) || undoLike.test(label(e)) ||
-    (/^(?:curtidos|liked)$/i.test(label(e)) && isLiked(e))))
+    (/^curtidos$/i.test(label(e)) && isLiked(e))))
   const comments = only(buttons.filter((e) => commentButton.test(label(e))))
   if (!like || !comments) return
   const explicit = els.map((e) => authorLabel.exec(label(e))?.[1]).filter(Boolean)
   const names = explicit.length ? explicit : buttons
-    .filter((e) => !navigate.test(label(e)) && !forbidden.test(label(e)) && !commentButton.test(label(e)))
+    .filter((e) => !navigate.test(label(e)) && !forbidden.test(label(e)) && !commentButton.test(label(e)) && !profileCounter.test(label(e)))
     .map((e) => username.exec(label(e))?.[1]).filter(Boolean)
   const author = only([...new Set(names.map((name) => name.toLowerCase()))])
   if (!author) return
@@ -146,7 +150,7 @@ export const commentField = (els, handle) => {
   if (!field || els.some((e) => /^(?:respondendo a|replying to)/i.test(label(e)))) return
   const sender = /^(?:comentar como|comment as) @?([a-z0-9._]+)/i.exec(label(field))?.[1]
   if (handle && sender && sender.replace(/\.+$/, '').toLowerCase() !== handle) return
-  if (/^(?:adicione um comentário|adicionar (?:um )?comentário|comentar como|add a comment|comment as)/i.test(label(field)))
+  if (/^(?:adicione um comentário|adicionar (?:um )?comentário|comentar como|add (?:a )?comment|comment as)(?=$|[\s\p{P}])/iu.test(label(field)))
     return field
 }
 
@@ -163,4 +167,4 @@ export const dismissComments = (els) => {
 }
 
 export const publishButton = (els) =>
-  only(els.filter((e) => button(e) && /^(?:publicar|publicar comentário|enviar comentário|post|post comment)$/i.test(label(e))))
+  only(els.filter((e) => button(e) && /^(?:publicar|publicar comentário|enviar comentário|post(?: comment)?|send(?: comment)?)$/i.test(label(e))))
