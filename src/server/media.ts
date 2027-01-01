@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import type { EditorialImageMeta } from '@/lib/editorial'
+import { parseImageMeta } from '@/lib/image-meta'
 import { ensureDataDirs, mediaDir } from '@/server/paths'
 import { type Result, failure, success } from '@/lib/result'
 
@@ -31,6 +33,43 @@ export const readMedia = (name: string): Promise<Buffer> => readFile(path.join(m
 export const removeMedia = async (names: string[]): Promise<void> => {
   await Promise.all(names.filter(isMediaName).map((name) => rm(path.join(mediaDir, name), { force: true })))
 }
+
+const EDITORIAL_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+export const saveEditorialImage = async (file: File): Promise<Result<string>> => {
+  if (file.size <= 0 || file.size > EDITORIAL_IMAGE_MAX_BYTES) {
+    return failure('Escolha uma imagem com até 10 MiB que não esteja vazia.', 'image')
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const meta = parseImageMeta(bytes)
+  if (!meta) return failure('Escolha uma imagem PNG, JPEG ou WebP.', 'image')
+
+  const extension = meta.format === 'jpeg' ? 'jpg' : meta.format
+  const name = `editorial-${randomUUID()}.${extension}`
+  ensureDataDirs()
+  try {
+    await writeFile(path.join(mediaDir, name), bytes)
+  } catch (error) {
+    await removeMedia([name])
+    throw error
+  }
+  return success(name)
+}
+
+export const readEditorialImage = async (file: string | null): Promise<{ bytes: Buffer; meta: EditorialImageMeta } | null> => {
+  if (!file || !file.startsWith('editorial-') || !isMediaName(file)) return null
+  try {
+    const bytes = await readMedia(file)
+    const meta = parseImageMeta(bytes)
+    return meta ? { bytes, meta } : null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+export const readEditorialImageMeta = async (file: string | null): Promise<EditorialImageMeta | null> =>
+  (await readEditorialImage(file))?.meta ?? null
 
 /** O sips do macOS também lê HEIC, o formato padrão das fotos do iPhone. */
 export const savePhoto = async (photo: File): Promise<Result<string>> => {

@@ -1,6 +1,9 @@
-import { getDb, inTransaction } from '@/server/db'
+import { getDb, inTransaction, readExistingDatabase } from '@/server/db'
 import { nowInSeconds } from '@/lib/dates'
 import type { Device } from '@/lib/device'
+import {
+  type CreatorWritingProfile, type EditorialBookmark, type WritingProfile, NEUTRAL_WRITING_PROFILE, isNeutralWritingProfile,
+} from '@/lib/editorial'
 import type { Platform } from '@/lib/platform'
 import type { TikTokProfile, TikTokVideo } from '@/server/tiktok'
 import type {
@@ -23,6 +26,91 @@ const all = <Row>(sql: string, ...params: (string | number)[]): Row[] =>
   getDb().prepare(sql).all(...params) as Row[]
 
 const one = <Row>(sql: string, ...params: (string | number)[]): Row | null => all<Row>(sql, ...params)[0] ?? null
+
+const EDITORIAL_COLUMNS = `
+  id, reference_url AS referenceUrl, caption, image_file AS imageFile, image_notes AS imageNotes, created_at AS createdAt
+`
+
+export const listEditorialBookmarks = (): EditorialBookmark[] =>
+  all<EditorialBookmark>(`SELECT ${EDITORIAL_COLUMNS} FROM editorial_bookmarks ORDER BY created_at DESC, id DESC`)
+
+export const getEditorialBookmark = (id: number): EditorialBookmark | null =>
+  readExistingDatabase((db) => {
+    const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'editorial_bookmarks'").get()
+    if (!table) return null
+    const row = db.prepare(`SELECT ${EDITORIAL_COLUMNS} FROM editorial_bookmarks WHERE id = ?`).get(id)
+    return (row as EditorialBookmark | undefined) ?? null
+  })
+
+export const insertEditorialBookmark = (
+  { referenceUrl, caption, imageFile, imageNotes }: Omit<EditorialBookmark, 'id' | 'createdAt'>,
+): number =>
+  Number(getDb().prepare(
+    'INSERT INTO editorial_bookmarks (reference_url, caption, image_file, image_notes, created_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(referenceUrl, caption, imageFile, imageNotes, nowInSeconds()).lastInsertRowid)
+
+export const deleteEditorialBookmark = (id: number): string[] => {
+  const removed = getDb().prepare('DELETE FROM editorial_bookmarks WHERE id = ? RETURNING image_file AS imageFile').get(id)
+  return typeof removed?.imageFile === 'string' ? [removed.imageFile] : []
+}
+
+type CreatorProfileRow = Pick<CreatorWritingProfile, 'personaId' | 'personaName'> & (
+  { updatedAt: null } | (Omit<WritingProfile, 'lowercaseI'> & { lowercaseI: number; updatedAt: number })
+)
+
+const CREATOR_COLUMNS = 'p.id AS personaId, p.name AS personaName'
+const CREATOR_PROFILE_QUERY = `
+  SELECT ${CREATOR_COLUMNS}, w.capitalization, w.lowercase_i AS lowercaseI, w.punctuation,
+    w.sentence_length AS sentenceLength, w.vocabulary, w.emoji_use AS emojiUse, w.tone, w.examples,
+    w.exclusions, w.updated_at AS updatedAt
+  FROM personas p LEFT JOIN creator_writing_profiles w ON w.persona_id = p.id
+`
+
+const toCreatorWritingProfile = (row: CreatorProfileRow): CreatorWritingProfile => {
+  const { personaId, personaName, updatedAt } = row
+  if (row.updatedAt === null) {
+    return { personaId, personaName, updatedAt, hasCustomProfile: false, isNeutralDefault: true, profile: { ...NEUTRAL_WRITING_PROFILE } }
+  }
+
+  const { capitalization, lowercaseI, punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions } = row
+  const profile = { capitalization, lowercaseI: Boolean(lowercaseI), punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions }
+  return { personaId, personaName, updatedAt, hasCustomProfile: true, isNeutralDefault: isNeutralWritingProfile(profile), profile }
+}
+
+export const listCreatorWritingProfiles = (): CreatorWritingProfile[] =>
+  all<CreatorProfileRow>(CREATOR_PROFILE_QUERY + ' ORDER BY p.status, p.name COLLATE NOCASE').map(toCreatorWritingProfile)
+
+export const getCreatorWritingProfile = (personaId: number): CreatorWritingProfile | null =>
+  readExistingDatabase((db) => {
+    const tables = db.prepare(
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('personas', 'creator_writing_profiles')",
+    ).all().map(({ name }) => name)
+    if (!tables.includes('personas')) return null
+
+    const query = tables.includes('creator_writing_profiles')
+      ? CREATOR_PROFILE_QUERY
+      : `SELECT ${CREATOR_COLUMNS}, NULL AS updatedAt FROM personas p`
+    const row = db.prepare(query + ' WHERE p.id = ?').get(personaId) as CreatorProfileRow | undefined
+    return row ? toCreatorWritingProfile(row) : null
+  })
+
+export const upsertCreatorWritingProfile = (personaId: number, profile: WritingProfile): void => {
+  const { capitalization, lowercaseI, punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions } = profile
+  getDb().prepare(`
+    INSERT INTO creator_writing_profiles (
+      persona_id, capitalization, lowercase_i, punctuation, sentence_length, vocabulary, emoji_use, tone, examples, exclusions, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(persona_id) DO UPDATE SET
+      capitalization = excluded.capitalization, lowercase_i = excluded.lowercase_i, punctuation = excluded.punctuation,
+      sentence_length = excluded.sentence_length, vocabulary = excluded.vocabulary, emoji_use = excluded.emoji_use,
+      tone = excluded.tone, examples = excluded.examples, exclusions = excluded.exclusions,
+      updated_at = MAX(creator_writing_profiles.updated_at + 1, excluded.updated_at)
+  `).run(personaId, capitalization, Number(lowercaseI), punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions, Date.now())
+}
+
+export const deleteCreatorWritingProfile = (personaId: number): void => {
+  getDb().prepare('DELETE FROM creator_writing_profiles WHERE persona_id = ?').run(personaId)
+}
 
 interface PhotoRow extends Omit<Photo, 'isMain'> {
   isMain: number

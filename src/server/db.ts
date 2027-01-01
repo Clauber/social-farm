@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { dataDir, ensureDataDirs } from '@/server/paths'
 
 const SCHEMA = `
@@ -124,6 +126,27 @@ const MIGRATIONS = [
   INSERT INTO devices (name, system) VALUES ('iPhone', 'ios');
   ALTER TABLE accounts ADD COLUMN device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL;
   UPDATE accounts SET device_id = (SELECT id FROM devices)`,
+  `CREATE TABLE IF NOT EXISTS editorial_bookmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference_url TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    image_file TEXT,
+    image_notes TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS creator_writing_profiles (
+    persona_id INTEGER PRIMARY KEY REFERENCES personas(id) ON DELETE CASCADE,
+    capitalization TEXT NOT NULL DEFAULT 'sentence' CHECK (capitalization IN ('sentence', 'lowercase', 'title')),
+    lowercase_i INTEGER NOT NULL DEFAULT 0 CHECK (lowercase_i IN (0, 1)),
+    punctuation TEXT NOT NULL DEFAULT 'standard' CHECK (punctuation IN ('standard', 'minimal', 'expressive')),
+    sentence_length TEXT NOT NULL DEFAULT 'medium' CHECK (sentence_length IN ('short', 'medium', 'long')),
+    vocabulary TEXT NOT NULL DEFAULT '',
+    emoji_use TEXT NOT NULL DEFAULT 'none' CHECK (emoji_use IN ('none', 'sparingly', 'frequent')),
+    tone TEXT NOT NULL DEFAULT 'neutro',
+    examples TEXT NOT NULL DEFAULT '',
+    exclusions TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+  )`,
 ]
 
 const migrate = (database: DatabaseSync): void => {
@@ -164,6 +187,22 @@ if (globalStore.ugcDatabase) migrate(globalStore.ugcDatabase)
 export const getDb = (): DatabaseSync => {
   globalStore.ugcDatabase ??= openDatabase()
   return globalStore.ugcDatabase
+}
+
+export const readExistingDatabase = <T>(read: (db: DatabaseSync) => T): T | null => {
+  if (globalStore.ugcDatabase) return read(globalStore.ugcDatabase)
+
+  const filename = path.join(dataDir, 'ugc.db')
+  if (!existsSync(filename)) return null
+  const uri = pathToFileURL(filename)
+  // A closed WAL database has no sidecars. Open the checkpointed file without creating them.
+  if (!existsSync(filename + '-wal')) uri.searchParams.set('immutable', '1')
+  const database = new DatabaseSync(uri, { readOnly: true })
+  try {
+    return read(database)
+  } finally {
+    database.close()
+  }
 }
 
 export const inTransaction = <T>(work: () => T): T => {

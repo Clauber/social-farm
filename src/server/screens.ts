@@ -7,10 +7,21 @@ import { connectedDevices, matchDevices } from '@/server/devices'
 import { phoneAccount } from '@/server/iphone-runner'
 import { type Navigation, getNavigation } from '@/server/navigation'
 import { type PersonaOverview, listOverviews, listStaleAccountIds } from '@/server/overview'
-import { listDevices } from '@/server/store'
+import type { CreatorWritingProfile, EditorialBookmark } from '@/lib/editorial'
+import { listCreatorWritingProfiles, listDevices, listEditorialBookmarks } from '@/server/store'
 import { type WarmupOverview, listWarmups, needsWarmupToday } from '@/server/warmup-overview'
 
 // O que cada tela recebe. Tudo aqui vira JSON, então nada de Date ou Map.
+export interface EditorialScreen {
+  bookmarks: EditorialBookmark[]
+  creators: CreatorWritingProfile[]
+}
+
+export const editorialScreen = (): EditorialScreen => ({
+  bookmarks: listEditorialBookmarks(),
+  creators: listCreatorWritingProfiles(),
+})
+
 
 export interface PanelScreen {
   navigation: Navigation
