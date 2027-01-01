@@ -4,7 +4,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { encodeArguments } from '@/lib/action-body'
-import type { EditorialBookmark } from '@/lib/editorial'
+import { type EditorialBookmark, NEUTRAL_WRITING_PROFILE } from '@/lib/editorial'
 
 const dir = mkdtempSync(path.join(process.cwd(), 'node_modules', 'editorial-test-'))
 const dbFile = path.join(dir, 'ugc.db')
@@ -15,7 +15,7 @@ const { app } = await import('@/server/app')
 const { resolveVisionEndpoint } = await import('@/server/editorial-vision')
 const { getDb } = await import('@/server/db')
 const { mediaDir } = await import('@/server/paths')
-const { getEditorialBookmark } = await import('@/server/store')
+const { getCreatorWritingProfile, getEditorialBookmark, insertPersona } = await import('@/server/store')
 
 const get = (route: string): Response | Promise<Response> => app.request('http://localhost' + route)
 const requestAction = async (name: string, ...args: unknown[]) => {
@@ -28,6 +28,10 @@ const requestAction = async (name: string, ...args: unknown[]) => {
 
 const act = (name: string, ...args: unknown[]) => requestAction(name + 'EditorialBookmarkAction', ...args)
 const analyzeImage = (id: number) => requestAction('analyzeEditorialImageAction', id)
+const modelReply = (output: object) => Response.json({ message: { content: JSON.stringify(output) } })
+const modelRequests = () => vi.mocked(fetch).mock.calls.map(([url, init]) => ({
+  url, redirect: init?.redirect, body: JSON.parse(String(init?.body)),
+}))
 
 beforeEach(() => {
   vi.stubEnv('EDITORIAL_VISION_URL', 'http://127.0.0.1:11434/ignored')
@@ -43,14 +47,14 @@ afterAll(() => {
 
 it('does not initialize a database when analyzing or drafting a missing reference', async () => {
   expect(await act('analyze', 20)).toEqual({ ok: false, error: 'Selecione uma referência salva para analisar.' })
-  expect(await act('draft', { bookmarkId: 20 })).toEqual({ ok: false, error: 'Selecione uma referência salva para gerar um rascunho.' })
+  expect(await act('draft', { bookmarkId: 20, personaId: 1 })).toEqual({ ok: false, error: 'Selecione uma referência salva para gerar um rascunho.' })
   expect(await analyzeImage(20)).toEqual({ ok: false, error: 'Selecione uma referência salva para analisar a imagem.' })
   expect(await analyzeImage(0)).toEqual({ ok: false, error: 'Selecione uma referência salva para analisar a imagem.' })
   expect(readdirSync(dir)).toEqual([])
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it('appends the migration to an existing version 4 database and preserves its data', async () => {
+it('reads neutral profiles on a legacy database and appends both editorial migrations without losing data', async () => {
   const old = new DatabaseSync(dbFile)
   old.exec(`
     PRAGMA journal_mode = WAL;
@@ -61,6 +65,11 @@ it('appends the migration to an existing version 4 database and preserves its da
   old.close()
 
   const before = readFileSync(dbFile)
+  const legacyCreator = {
+    personaId: 1, personaName: 'Ana', hasCustomProfile: false, isNeutralDefault: true, profile: NEUTRAL_WRITING_PROFILE, updatedAt: null,
+  }
+  expect(getCreatorWritingProfile(1)).toEqual(legacyCreator)
+  expect(getCreatorWritingProfile(2)).toBeNull()
   expect(await act('analyze', 1)).toEqual({ ok: false, error: 'Selecione uma referência salva para analisar.' })
   expect(readFileSync(dbFile)).toEqual(before)
   expect(readdirSync(dir)).toEqual(['ugc.db'])
@@ -71,16 +80,19 @@ it('appends the migration to an existing version 4 database and preserves its da
   } finally {
     unmigrated.close()
   }
-  expect(await (await get('/api/telas/editorial')).json()).toEqual({ bookmarks: [] })
+  expect(await (await get('/api/telas/editorial')).json()).toEqual({ bookmarks: [], creators: [legacyCreator] })
   const db = getDb()
-  expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 })
+  expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 })
   expect(db.prepare('SELECT name FROM personas WHERE id = 1').get()).toEqual({ name: 'Ana' })
   expect(db.prepare("SELECT name FROM pragma_table_info('editorial_bookmarks')").all().map(({ name }) => name)).toEqual([
     'id', 'reference_url', 'caption', 'image_file', 'image_notes', 'created_at',
   ])
 })
 
-it('saves and reopens a reference with a real PNG and keeps the source byte-identical through analysis and drafting', async () => {
+it('saves and reopens a real PNG and keeps the reference, creator profile, database and image byte-identical through drafting', async () => {
+  const ana = insertPersona('Ana do teste de rascunho', '')
+  const profile = { ...NEUTRAL_WRITING_PROFILE, tone: 'descontraído' }
+  expect(await requestAction('saveWritingProfileAction', { personaId: ana, ...profile })).toMatchObject({ ok: true })
   const image = new File([new Uint8Array(png)], 'reference.png', { type: 'image/png' })
   const saved = await act('save', { referenceUrl: ' ' + referenceUrl + ' ', caption: ' Grow basil indoors. ', image, imageNotes: ' Green pot. ' })
   expect(saved).toEqual({ ok: true, value: expect.any(Number) })
@@ -98,7 +110,9 @@ it('saves and reopens a reference with a real PNG and keeps the source byte-iden
   const reopened = new DatabaseSync(dbFile, { readOnly: true })
   try {
     const sourceRecord = () => Buffer.from(JSON.stringify(reopened.prepare('SELECT * FROM editorial_bookmarks WHERE id = ?').get(bookmark.id)))
+    const profileRecord = () => Buffer.from(JSON.stringify(reopened.prepare('SELECT * FROM creator_writing_profiles WHERE persona_id = ?').get(ana)))
     const before = sourceRecord()
+    const profileBefore = profileRecord()
     const databaseBefore = readFileSync(dbFile)
     const walBefore = readFileSync(dbFile + '-wal')
     const mediaBefore = readFileSync(imagePath)
@@ -109,10 +123,13 @@ it('saves and reopens a reference with a real PNG and keeps the source byte-iden
         expect.objectContaining({ source: 'image', evidence: 'Green pot.' }),
       ]) },
     })
-    expect(await act('draft', { bookmarkId: bookmark.id, angle: 'growing indoors' })).toMatchObject({
-      ok: true, value: { bookmarkId: bookmark.id, text: expect.stringContaining('growing indoors') },
+    expect(fetch).not.toHaveBeenCalled()
+    vi.mocked(fetch).mockResolvedValueOnce(modelReply({ draft: 'Basil can brighten a corner indoors.' }))
+    expect(await act('draft', { bookmarkId: bookmark.id, personaId: ana, angle: 'growing indoors' })).toMatchObject({
+      ok: true, value: { bookmarkId: bookmark.id, personaId: ana, text: 'Basil can brighten a corner indoors.' },
     })
     expect(sourceRecord()).toEqual(before)
+    expect(profileRecord()).toEqual(profileBefore)
     expect(readFileSync(dbFile)).toEqual(databaseBefore)
     expect(readFileSync(dbFile + '-wal')).toEqual(walBefore)
     expect(readFileSync(imagePath)).toEqual(mediaBefore)
@@ -123,7 +140,8 @@ it('saves and reopens a reference with a real PNG and keeps the source byte-iden
   expect(await act('delete', bookmark.id)).toEqual({ ok: true, value: null })
   expect(getEditorialBookmark(bookmark.id)).toBeNull()
   expect(existsSync(imagePath)).toBe(false)
-  expect(fetch).not.toHaveBeenCalled()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await requestAction('deleteWritingProfileAction', ana)
 })
 
 it('rejects invalid URLs, uploads and selection, and allows saving a URL-only reference', async () => {
@@ -139,7 +157,7 @@ it('rejects invalid URLs, uploads and selection, and allows saving a URL-only re
   ]) {
     expect(await act('save', { referenceUrl, image: file })).toMatchObject({ ok: false, field: 'image' })
   }
-  expect(await (await get('/api/telas/editorial')).json()).toEqual({ bookmarks: [] })
+  expect(await (await get('/api/telas/editorial')).json()).toMatchObject({ bookmarks: [] })
   expect(readdirSync(mediaDir)).toEqual([])
 
   const saved = await act('save', { referenceUrl })
@@ -149,10 +167,11 @@ it('rejects invalid URLs, uploads and selection, and allows saving a URL-only re
     ok: false, error: 'Envie uma imagem manualmente nesta referência antes de pedir a análise visual.',
   })
   expect(await act('analyze', saved.value)).toMatchObject({ ok: true, value: { usable: false, cues: [] } })
-  expect(await act('draft', { bookmarkId: saved.value })).toEqual({
+  const personaId = insertPersona('Criadora sem material', '')
+  expect(await act('draft', { bookmarkId: saved.value, personaId })).toEqual({
     ok: false, error: 'Adicione uma legenda ou envie uma imagem manualmente para gerar um rascunho.',
   })
-  expect(await act('draft', { bookmarkId: saved.value, angle: 'a'.repeat(301) })).toMatchObject({ ok: false, field: 'angle' })
+  expect(await act('draft', { bookmarkId: saved.value, personaId, angle: 'a'.repeat(301) })).toMatchObject({ ok: false, field: 'angle' })
   expect(await act('analyze', 0)).toEqual({ ok: false, error: 'Selecione uma referência salva para analisar.' })
   expect(await act('draft', {})).toEqual({ ok: false, error: 'Selecione uma referência salva para gerar um rascunho.' })
   expect(await act('delete', 0)).toEqual({ ok: false, error: 'Selecione uma referência salva para excluir.' })
@@ -180,6 +199,8 @@ it('restricts the model endpoint to loopback or private networks', () => {
     undefined, ' ', 'localhost:11434', 'https://example.com', 'https://192.0.2.1', 'https://[2001:db8::1]',
     'ftp://localhost', 'http://person:secret@localhost', 'http://localhost?model=x', 'http://localhost#fragment',
     'http://localhost?', 'http://localhost#', 'http://localhost.example',
+    'http://' + ['010', 0, 0, 1].join('.'), 'http://[::ffff:' + [10, 0, 0, 1].join('.') + ']',
+    'http://0.0.0.0', 'http://169.254.169.254',
   ]) {
     expect(resolveVisionEndpoint(url)).toBeNull()
   }
@@ -221,11 +242,7 @@ it('sends one local Ollama POST with the saved image only and preserves the data
     const body = localFetch.mock.calls[0]?.[1]?.body
     expect(JSON.parse(String(body))).toEqual({
       model: 'qwen3.5:27b', stream: false, think: false,
-      format: {
-        type: 'object',
-        properties: { description: { type: 'string' }, ideas: { type: 'array', items: { type: 'string' } } },
-        required: ['description', 'ideas'],
-      },
+      format: 'json',
       messages: [{
         role: 'user', images: [png.toString('base64')],
         content: expect.stringContaining('Analise apenas o que é visível nos pixels da imagem.'),
@@ -264,10 +281,12 @@ it('returns the same unavailable error on network failure, non-200 or invalid mo
       .mockResolvedValueOnce(Response.json({ message: { content: 'not JSON' } }))
       .mockResolvedValueOnce(Response.json({ message: { content: '{"description":"  ","ideas":[]}' } }))
       .mockResolvedValueOnce(Response.json({ message: { content: '{"description":"Um quadrado.","ideas":[" "]}' } }))
-    for (let attempt = 0; attempt < 8; attempt++) {
+      .mockResolvedValueOnce(modelReply({ description: 'a'.repeat(4001), ideas: ['Compare as bordas.'] }))
+      .mockResolvedValueOnce(modelReply({ description: 'Um quadrado.', ideas: ['a'.repeat(1001)] }))
+    for (let attempt = 0; attempt < 10; attempt++) {
       expect(await analyzeImage(id)).toEqual(unavailable)
     }
-    expect(localFetch).toHaveBeenCalledTimes(8)
+    expect(localFetch).toHaveBeenCalledTimes(10)
   })
 })
 
@@ -287,4 +306,174 @@ it('does not call a disabled or public endpoint or send a missing or invalid ima
     expect(await analyzeImage(id)).toEqual(savedImageError)
   })
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('saves, edits, resets and deletes profiles per creator without calling the model', async () => {
+  const alice = insertPersona('alice', '')
+  const bruna = insertPersona('Bruna', '')
+  const casual = {
+    ...NEUTRAL_WRITING_PROFILE, capitalization: 'lowercase', lowercaseI: true, sentenceLength: 'short',
+    punctuation: 'minimal', vocabulary: 'bora', emojiUse: 'sparingly', tone: 'informal',
+    examples: 'bora cuidar das folhas', exclusions: 'patrocínio',
+  }
+  const formal = {
+    ...NEUTRAL_WRITING_PROFILE, capitalization: 'title', sentenceLength: 'long', punctuation: 'expressive',
+    emojiUse: 'frequent', tone: 'formal', vocabulary: 'cultivo cuidadoso', exclusions: 'bora',
+  }
+  const save = (personaId: number, profile: object) => requestAction('saveWritingProfileAction', { personaId, ...profile })
+  const reset = (personaId: number) => requestAction('resetWritingProfileAction', personaId)
+  const remove = (personaId: number) => requestAction('deleteWritingProfileAction', personaId)
+
+  expect(await save(alice, { ...casual, tone: 'a'.repeat(201) })).toMatchObject({ ok: false, field: 'tone' })
+  expect(await save(alice, { ...casual, capitalization: 'unknown' })).toMatchObject({ ok: false, field: 'capitalization' })
+  expect(await save(0, casual)).toMatchObject({ ok: false, field: 'personaId' })
+  for (const result of [await save(99999, casual), await reset(99999), await remove(99999)]) {
+    expect(result).toEqual({ ok: false, error: 'Essa criadora não existe mais.' })
+  }
+
+  const first = await save(alice, casual)
+  const second = await save(bruna, formal)
+  expect(first).toMatchObject({ ok: true, value: { personaId: alice, hasCustomProfile: true, isNeutralDefault: false, profile: casual } })
+  expect(second).toMatchObject({ ok: true, value: { personaId: bruna, hasCustomProfile: true, isNeutralDefault: false, profile: formal } })
+  const list = await (await get('/api/telas/editorial')).json()
+  expect(list.creators.filter(({ personaId }: { personaId: number }) => [alice, bruna].includes(personaId))).toEqual([first.value, second.value])
+
+  const edited = await save(alice, { ...casual, tone: 'acolhedor' })
+  expect(edited.value.profile.tone).toBe('acolhedor')
+  expect(edited.value.updatedAt).toBeGreaterThan(first.value.updatedAt)
+  expect(await reset(alice)).toMatchObject({ ok: true, value: {
+    personaId: alice, hasCustomProfile: true, isNeutralDefault: true, profile: NEUTRAL_WRITING_PROFILE, updatedAt: expect.any(Number),
+  } })
+  expect(await remove(alice)).toEqual({ ok: true, value: null })
+  expect(getCreatorWritingProfile(alice)).toEqual({
+    personaId: alice, personaName: 'alice', hasCustomProfile: false, isNeutralDefault: true, profile: NEUTRAL_WRITING_PROFILE, updatedAt: null,
+  })
+  expect(getCreatorWritingProfile(bruna)).toEqual(second.value)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('grounds each draft in the same reference and only the selected creator profile', async () => {
+  const clara = insertPersona('Clara privada', 'Biografia privada')
+  const dora = insertPersona('Dora privada', 'Outra biografia')
+  const casual = { ...NEUTRAL_WRITING_PROFILE, lowercaseI: true, tone: 'conversacional', vocabulary: 'bora', exclusions: 'oferta' }
+  const formal = { ...NEUTRAL_WRITING_PROFILE, tone: 'técnico', vocabulary: 'cultivo em vasos', emojiUse: 'sparingly' }
+  await requestAction('saveWritingProfileAction', { personaId: clara, ...casual })
+  await requestAction('saveWritingProfileAction', { personaId: dora, ...formal })
+  await withSavedImage(async (bookmark) => {
+    const angle = 'mostrar as bordas'
+    const fencedDraft = '```json\n{"draft":"I start with the edges. I’m ready 🌱"}\n```'
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ message: { content: fencedDraft } }))
+      .mockResolvedValueOnce(modelReply({ draft: 'Observe as bordas do vaso antes do cultivo. 🌱' }))
+
+    expect(await act('draft', { bookmarkId: bookmark.id, personaId: clara, angle })).toMatchObject({ ok: true, value: {
+      bookmarkId: bookmark.id, personaId: clara, personaName: 'Clara privada', model: 'qwen3.5:27b',
+      text: 'i start with the edges. i’m ready', isModelOutput: true,
+      groundedIn: expect.arrayContaining([expect.objectContaining({ evidence: bookmark.caption })]),
+    } })
+    expect(await act('draft', { bookmarkId: bookmark.id, personaId: dora })).toMatchObject({ ok: true, value: {
+      personaId: dora, personaName: 'Dora privada', text: 'Observe as bordas do vaso antes do cultivo. 🌱',
+    } })
+
+    const calls = modelRequests()
+    expect(calls).toHaveLength(2)
+    for (const [index, { url, redirect, body }] of calls.entries()) {
+      expect(url).toBe(localEndpoint)
+      expect(redirect).toBe('error')
+      expect(body).toMatchObject({ model: 'qwen3.5:27b', stream: false, think: false, format: 'json' })
+      expect(body.messages).toHaveLength(2)
+      expect(body.messages[0].content).toContain('Nunca copie um exemplo')
+      expect(body.messages[1]).not.toHaveProperty('images')
+      expect(JSON.parse(body.messages[1].content)).toEqual({
+        caption: bookmark.caption, imageNotes: bookmark.imageNotes,
+        imageMeta: { width: 1, height: 1, format: 'png', orientation: 'square', aspectRatio: '1:1', bytes: png.length },
+        angle: index === 0 ? angle : '',
+        profile: index === 0 ? { ...casual, exclusions: ['oferta'] } : { ...formal, exclusions: [] },
+      })
+      expect(JSON.stringify(body)).not.toContain(bookmark.referenceUrl)
+      expect(JSON.stringify(body)).not.toMatch(/biografia|Clara privada|Dora privada/)
+    }
+  })
+})
+
+it('attaches saved pixels for image-only drafts and omits them when image notes are present', async () => {
+  const creator = insertPersona('Eva', '')
+  for (const imageNotes of ['', 'Há um vaso na janela.']) {
+    const image = new File([new Uint8Array(png)], 'reference.png', { type: 'image/png' })
+    const saved = await act('save', { referenceUrl, image, imageNotes })
+    try {
+      vi.mocked(fetch).mockResolvedValueOnce(modelReply({ draft: 'Repare no enquadramento.' }))
+      expect(await act('draft', { bookmarkId: saved.value, personaId: creator })).toMatchObject({ ok: true })
+      const { body } = modelRequests().at(-1)!
+      expect(body.messages[1].images).toEqual(imageNotes ? undefined : [png.toString('base64')])
+      expect(JSON.parse(body.messages[1].content)).toMatchObject({ imageNotes, profile: { tone: 'neutro' } })
+    } finally {
+      await act('delete', saved.value)
+    }
+  }
+})
+
+it('retries once for exclusions or verbatim copies and fails closed on repeated violations', async () => {
+  const creator = insertPersona('Flora', '')
+  await requestAction('saveWritingProfileAction', {
+    personaId: creator, ...NEUTRAL_WRITING_PROFILE,
+    examples: 'Deixei as mudas na parte mais clara da sala.', exclusions: 'super oferta, garantia',
+  })
+  await withSavedImage(async ({ id: bookmarkId }) => {
+    const input = { bookmarkId, personaId: creator }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(modelReply({ draft: 'Uma SUPER OFERTA hoje.' }))
+      .mockResolvedValueOnce(modelReply({ draft: 'Repare nas mudas perto da janela.' }))
+    expect(await act('draft', input)).toMatchObject({ ok: true, value: { text: 'Repare nas mudas perto da janela.' } })
+    expect(modelRequests()[1]?.body.messages.at(-1).content).toContain('super oferta')
+
+    for (const [draft, reason] of [
+      ['Aqui tem GARANTIA.', 'garantia'],
+      ['Hoje, deixei as mudas na parte mais clara da sala. Veja o vaso.', 'copiou um exemplo de estilo literalmente'],
+    ]) {
+      vi.mocked(fetch).mockClear()
+      vi.mocked(fetch).mockImplementation(async () => modelReply({ draft }))
+      expect(await act('draft', input)).toEqual({
+        ok: false, error: 'O modelo não respeitou todas as restrições do perfil de escrita. Tente gerar novamente.',
+      })
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(modelRequests()[1]?.body.messages.at(-1).content).toContain(reason)
+    }
+  })
+})
+
+it('rejects invalid draft selections locally and reports unavailable model without fallback', async () => {
+  const creator = insertPersona('Gabi', '')
+  await withSavedImage(async ({ id: bookmarkId }) => {
+    const missingCreator = { ok: false, error: 'Selecione uma criadora para gerar o rascunho.' }
+    for (const personaId of [undefined, 0, 99999]) {
+      expect(await act('draft', { bookmarkId, personaId })).toEqual(missingCreator)
+    }
+    expect(await act('draft', { bookmarkId: 99999, personaId: creator })).toEqual({
+      ok: false, error: 'Selecione uma referência salva para gerar um rascunho.',
+    })
+    const input = { bookmarkId, personaId: creator }
+    for (const endpoint of ['', 'https://example.com']) {
+      vi.stubEnv('EDITORIAL_VISION_URL', endpoint)
+      expect(await act('draft', input)).toEqual({
+        ok: false, error: 'Rascunho por modelo indisponível. O endpoint local do modelo não está configurado.',
+      })
+    }
+    expect(fetch).not.toHaveBeenCalled()
+
+    vi.stubEnv('EDITORIAL_VISION_URL', localEndpoint)
+    vi.mocked(fetch)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ message: { content: 'not JSON' } }))
+      .mockResolvedValueOnce(modelReply({ draft: '   ' }))
+      .mockResolvedValueOnce(modelReply({ draft: 'a'.repeat(5001) }))
+      .mockResolvedValueOnce(modelReply({ draft: 'Um vaso no centro.', unexpected: true }))
+    for (let attempt = 0; attempt < 6; attempt++) {
+      expect(await act('draft', input)).toEqual({
+        ok: false, error: 'Rascunho por modelo indisponível no momento. O modelo local não respondeu.',
+      })
+    }
+    expect(fetch).toHaveBeenCalledTimes(6)
+  })
 })

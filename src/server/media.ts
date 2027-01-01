@@ -56,15 +56,20 @@ export const saveEditorialImage = async (file: File): Promise<Result<string>> =>
   return success(name)
 }
 
-export const readEditorialImageMeta = async (file: string | null): Promise<EditorialImageMeta | null> => {
+export const readEditorialImage = async (file: string | null): Promise<{ bytes: Buffer; meta: EditorialImageMeta } | null> => {
   if (!file || !file.startsWith('editorial-') || !isMediaName(file)) return null
   try {
-    return parseImageMeta(await readMedia(file))
+    const bytes = await readMedia(file)
+    const meta = parseImageMeta(bytes)
+    return meta ? { bytes, meta } : null
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
 }
+
+export const readEditorialImageMeta = async (file: string | null): Promise<EditorialImageMeta | null> =>
+  (await readEditorialImage(file))?.meta ?? null
 
 /** O sips do macOS também lê HEIC, o formato padrão das fotos do iPhone. */
 export const savePhoto = async (photo: File): Promise<Result<string>> => {

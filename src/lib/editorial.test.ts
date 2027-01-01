@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { type EditorialBookmark, analyzeEditorialBookmark, draftEditorialText, hasUsableMaterial } from '@/lib/editorial'
+import {
+  type EditorialBookmark, NEUTRAL_WRITING_PROFILE, analyzeEditorialBookmark, applyProfileFormatting,
+  copiesExampleVerbatim, findViolatedExclusion, hasUsableMaterial, isNeutralWritingProfile, parseExclusions,
+} from '@/lib/editorial'
 import { parseImageMeta } from '@/lib/image-meta'
 
 const png = (): Buffer => {
@@ -75,7 +78,7 @@ describe('local image metadata', () => {
   })
 })
 
-describe('editorial analysis and drafting', () => {
+describe('editorial analysis', () => {
   it('reports exact caption and image evidence', () => {
     const result = analyzeEditorialBookmark(bookmark, parseImageMeta(png()))
     expect(result.usable).toBe(true)
@@ -111,48 +114,45 @@ describe('editorial analysis and drafting', () => {
       expect.objectContaining({ label: 'Palavras recorrentes', evidence: 'manjericão', detail: 'manjericão × 2' }),
       expect.objectContaining({ label: 'Chamada para ação', evidence: 'Comente' }),
     ]))
-    expect(draftEditorialText(input, null)).toMatchObject({
-      ok: true, value: { text: expect.stringMatching(/^O que se destaca.*manjericão.*\?[\s\S]*#Manjericão$/) },
-    })
   })
 
-  it('refuses drafting and explains unusable material for URL-only and notes-only references', () => {
+  it('explains unusable material for URL-only and notes-only references', () => {
     const empty = { ...bookmark, caption: '  ', imageFile: null }
     expect(hasUsableMaterial(empty)).toBe(false)
     expect(analyzeEditorialBookmark(empty, null)).toMatchObject({
       usable: false, cues: [], summary: 'Adicione uma legenda ou envie uma imagem manualmente para analisar esta referência.',
     })
-    expect(draftEditorialText(empty, null, 'basil')).toMatchObject({
-      ok: false, error: 'Adicione uma legenda ou envie uma imagem manualmente para gerar um rascunho.',
-    })
+  })
+})
+
+describe('writing profile', () => {
+  it('distinguishes the neutral default from a change to any supported field', () => {
+    expect(isNeutralWritingProfile({ ...NEUTRAL_WRITING_PROFILE })).toBe(true)
+    expect(isNeutralWritingProfile({ ...NEUTRAL_WRITING_PROFILE, lowercaseI: true })).toBe(false)
+    expect(isNeutralWritingProfile({ ...NEUTRAL_WRITING_PROFILE, exclusions: 'promoção' })).toBe(false)
   })
 
-  it('drafts one deterministic caption with a fresh hook, supplied facts, angle and at most three supplied tags', () => {
-    const input = { ...bookmark, caption: bookmark.caption + ' #Kitchen #Plants' }
-    const result = draftEditorialText(input, parseImageMeta(png()), 'watering routines')
-    expect(result).toEqual(draftEditorialText(input, parseImageMeta(png()), 'watering routines'))
-    expect(result).toMatchObject({ ok: true, value: { bookmarkId: 7, groundedIn: expect.arrayContaining([
-      expect.objectContaining({ evidence: 'Do you grow basil?' }),
-    ]) } })
-    if (!result.ok) throw new Error(result.error)
-    const [hook, body, cta, tags] = result.value.text.split('\n\n')
-    expect(hook).toMatch(/basil.*\?/i)
-    expect(hook).not.toBe('Do you grow basil?')
-    expect(body).toContain('Basil needs bright light.')
-    expect(body).toContain('watering routines')
-    expect(cta).toBe('Conte qual detalhe chamou sua atenção.')
-    expect(tags).toBe('#Herbs #Basil #Kitchen')
-    expect(result.value.text).not.toContain(bookmark.referenceUrl)
+  it('parses explicit exclusions and checks them without regard to case', () => {
+    const exclusions = parseExclusions(' , oferta relâmpago \r\n grátis, oferta relâmpago\n')
+    expect(exclusions).toEqual(['oferta relâmpago', 'grátis'])
+    expect(findViolatedExclusion('Uma OFERTA RELÂMPAGO!', exclusions)).toBe('oferta relâmpago')
+    expect(findViolatedExclusion('Só cheguei agora.', exclusions)).toBeNull()
   })
 
-  it('uses owner image notes or local metadata for an image-only draft', () => {
-    const imageOnly = { ...bookmark, caption: '' }
-    const meta = parseImageMeta(png())
-    expect(draftEditorialText(imageOnly, meta)).toMatchObject({
-      ok: true, value: { text: expect.stringContaining('Basil in a terracotta pot.') },
-    })
-    expect(draftEditorialText({ ...imageOnly, imageNotes: '' }, meta)).toMatchObject({
-      ok: true, value: { text: expect.stringContaining('nesta imagem vertical') },
-    })
+  it('detects exact matches and embedded long examples after normalizing case and spacing', () => {
+    const examples = 'Um oi!\nPeguei o vaso e deixei na janela.'
+    expect(copiesExampleVerbatim('  UM OI!  ', examples)).toBe(true)
+    expect(copiesExampleVerbatim('Hoje, peguei o vaso e deixei \n na janela. Confere?', examples)).toBe(true)
+    expect(copiesExampleVerbatim('Primeiro, um oi! Agora a dica.', examples)).toBe(false)
+    expect(copiesExampleVerbatim('Qualquer texto.', '\n   ')).toBe(false)
+  })
+
+  it('lowercases whole drafts or English I, and strips emoji sequences without merging lines', () => {
+    expect(applyProfileFormatting(" I picked basil 😀  \n\n I'M in. I’ve tried it. I'm ready! \nIvy and IG stay. 👍🏽 🇧🇷 2️⃣ 👩‍🌾 ", {
+      ...NEUTRAL_WRITING_PROFILE, lowercaseI: true,
+    })).toBe("i picked basil\n\ni'M in. i’ve tried it. i'm ready!\nIvy and IG stay.")
+    expect(applyProfileFormatting('ÁGUA 🌱', {
+      ...NEUTRAL_WRITING_PROFILE, capitalization: 'lowercase', emojiUse: 'sparingly',
+    })).toBe('água 🌱')
   })
 })

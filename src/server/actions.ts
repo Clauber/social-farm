@@ -1,23 +1,28 @@
 import { nowInSeconds } from '@/lib/dates'
-import { type EditorialAnalysis, type EditorialDraft, type EditorialVisualAnalysis, analyzeEditorialBookmark, draftEditorialText } from '@/lib/editorial'
+import {
+  type CreatorWritingProfile, type EditorialAnalysis, type EditorialDraft, type EditorialVisualAnalysis,
+  NEUTRAL_WRITING_PROFILE, analyzeEditorialBookmark, hasUsableMaterial,
+} from '@/lib/editorial'
 import type { Platform } from '@/lib/platform'
 import { inTransaction } from '@/server/db'
 import { pinDefaultIphone } from '@/server/devices'
-import { analyzeEditorialImageVisual } from '@/server/editorial-vision'
+import { analyzeEditorialImageVisual, draftEditorialWithModel } from '@/server/editorial-vision'
 import { readEditorialImageMeta, removeMedia, saveEditorialImage, savePhoto } from '@/server/media'
 import { type Result, failure, success } from '@/lib/result'
 import {
   deleteAccount, deleteDevice, deletePersona, deletePhoto, deleteWarmup, findAccountOwner, getAccount, getDevice, getPersona,
   insertAccount, insertDevice, insertPersona, insertPhoto, insertWarmup, listDevices, listPhotos, renameDevice, setAccountDevice,
   setDeviceAccounts, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup, updateWarmupRule,
-  deleteEditorialBookmark, getEditorialBookmark, insertEditorialBookmark,
+  deleteCreatorWritingProfile, deleteEditorialBookmark, getCreatorWritingProfile, getEditorialBookmark,
+  insertEditorialBookmark, upsertCreatorWritingProfile,
 } from '@/server/store'
 import { type UpdateStatus, checkUpdate, startUpdate } from '@/server/update'
 import { validate } from '@/server/validate'
 import { type NewAccountInput, newAccountSchema } from '@/schemas/account'
 import { type EditDeviceInput, type NewDeviceInput, editDeviceSchema, newDeviceSchema } from '@/schemas/device'
 import {
-  type DraftEditorialInput, type SaveEditorialBookmarkInput, analyzeEditorialSchema, draftEditorialSchema, saveEditorialBookmarkSchema,
+  type DraftEditorialInput, type SaveEditorialBookmarkInput, type WritingProfileInput,
+  analyzeEditorialSchema, draftEditorialSchema, saveEditorialBookmarkSchema, writingProfilePersonaSchema, writingProfileSchema,
 } from '@/schemas/editorial'
 import { idSchema } from '@/schemas/id'
 import {
@@ -67,12 +72,53 @@ export const analyzeEditorialImageAction = async (bookmarkId: number): Promise<R
 }
 
 export const draftEditorialBookmarkAction = async (input: DraftEditorialInput): Promise<Result<EditorialDraft>> => {
+  const missingBookmark = 'Selecione uma referência salva para gerar um rascunho.'
+  const missingCreator = 'Selecione uma criadora para gerar o rascunho.'
   const fields = validate(draftEditorialSchema, input)
-  const missing = 'Selecione uma referência salva para gerar um rascunho.'
-  if (!fields.ok) return fields.field === 'angle' ? fields : failure(missing)
-  const bookmark = getEditorialBookmark(fields.value.bookmarkId)
-  if (!bookmark) return failure(missing)
-  return draftEditorialText(bookmark, await readEditorialImageMeta(bookmark.imageFile), fields.value.angle)
+  if (!fields.ok) {
+    if (fields.field === 'angle') return fields
+    return failure(fields.field === 'personaId' ? missingCreator : missingBookmark)
+  }
+
+  const { bookmarkId, personaId, angle } = fields.value
+  const bookmark = getEditorialBookmark(bookmarkId)
+  if (!bookmark) return failure(missingBookmark)
+  const creator = getCreatorWritingProfile(personaId)
+  if (!creator) return failure(missingCreator)
+  if (!hasUsableMaterial(bookmark)) {
+    return failure('Adicione uma legenda ou envie uma imagem manualmente para gerar um rascunho.')
+  }
+
+  const imageMeta = await readEditorialImageMeta(bookmark.imageFile).catch(() => null)
+  return draftEditorialWithModel(bookmark, imageMeta, creator, angle)
+}
+
+const CREATOR_GONE = 'Essa criadora não existe mais.'
+const INVALID_CREATOR = 'Selecione uma criadora válida.'
+
+export const saveWritingProfileAction = async (input: WritingProfileInput): Promise<Result<CreatorWritingProfile>> => {
+  const fields = validate(writingProfileSchema, input)
+  if (!fields.ok) return fields.field === 'personaId' ? failure(INVALID_CREATOR, 'personaId') : fields
+  const { personaId, ...profile } = fields.value
+  if (!getPersona(personaId)) return failure(CREATOR_GONE)
+  upsertCreatorWritingProfile(personaId, profile)
+  return success(getCreatorWritingProfile(personaId)!)
+}
+
+export const resetWritingProfileAction = async (personaId: number): Promise<Result<CreatorWritingProfile>> => {
+  const fields = validate(writingProfilePersonaSchema, { personaId })
+  if (!fields.ok) return failure(INVALID_CREATOR)
+  if (!getPersona(fields.value.personaId)) return failure(CREATOR_GONE)
+  upsertCreatorWritingProfile(fields.value.personaId, NEUTRAL_WRITING_PROFILE)
+  return success(getCreatorWritingProfile(fields.value.personaId)!)
+}
+
+export const deleteWritingProfileAction = async (personaId: number): Promise<Result<null>> => {
+  const fields = validate(writingProfilePersonaSchema, { personaId })
+  if (!fields.ok) return failure(INVALID_CREATOR)
+  if (!getPersona(fields.value.personaId)) return failure(CREATOR_GONE)
+  deleteCreatorWritingProfile(fields.value.personaId)
+  return success(null)
 }
 
 /** Salva todas as fotos ou nenhuma. */

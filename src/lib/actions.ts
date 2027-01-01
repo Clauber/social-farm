@@ -36,3 +36,6 @@ export const deleteEditorialBookmarkAction = remote('deleteEditorialBookmarkActi
 export const analyzeEditorialBookmarkAction = remote('analyzeEditorialBookmarkAction')
 export const analyzeEditorialImageAction = remote('analyzeEditorialImageAction')
 export const draftEditorialBookmarkAction = remote('draftEditorialBookmarkAction')
+export const saveWritingProfileAction = remote('saveWritingProfileAction')
+export const resetWritingProfileAction = remote('resetWritingProfileAction')
+export const deleteWritingProfileAction = remote('deleteWritingProfileAction')

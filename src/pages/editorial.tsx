@@ -12,13 +12,16 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { settle } from '@/hooks/use-action'
+import { settle, useAction } from '@/hooks/use-action'
 import {
-  analyzeEditorialBookmarkAction, analyzeEditorialImageAction, deleteEditorialBookmarkAction, draftEditorialBookmarkAction, saveEditorialBookmarkAction,
+  analyzeEditorialBookmarkAction, analyzeEditorialImageAction, deleteEditorialBookmarkAction, deleteWritingProfileAction,
+  draftEditorialBookmarkAction, resetWritingProfileAction, saveEditorialBookmarkAction, saveWritingProfileAction,
 } from '@/lib/actions'
-import type { EditorialAnalysis, EditorialBookmark } from '@/lib/editorial'
+import type { CreatorWritingProfile, EditorialAnalysis, EditorialBookmark, EditorialDraft } from '@/lib/editorial'
 import type { Result } from '@/lib/result'
-import { type SaveEditorialBookmarkInput, saveEditorialBookmarkSchema } from '@/schemas/editorial'
+import {
+  type SaveEditorialBookmarkInput, type WritingProfileInput, saveEditorialBookmarkSchema, writingProfileSchema,
+} from '@/schemas/editorial'
 import type { EditorialScreen } from '@/server/screens'
 
 const ImagePreview = ({ file }: { file: File }): ReactNode => {
@@ -73,6 +76,130 @@ const ReferenceForm = ({ onSave }: { onSave: (id: number) => void }): ReactNode 
           {errors.root?.message && <FieldError>{errors.root.message}</FieldError>}
           <PendingButton type="submit" pending={pending} className="self-start">Salvar referência</PendingButton>
         </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+const SELECT_CLASS = 'h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm'
+
+const ProfileSelect = ({ control, name, label, options }: {
+  control: Control<WritingProfileInput>
+  name: 'capitalization' | 'punctuation' | 'sentenceLength' | 'emojiUse'
+  label: string
+  options: Record<string, string>
+}): ReactNode => {
+  const id = useId()
+  const { field, fieldState } = useController({ control, name })
+  return (
+    <Field data-invalid={fieldState.invalid}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <select {...field} id={id} className={SELECT_CLASS}
+        aria-invalid={fieldState.invalid} aria-describedby={fieldState.invalid ? id + '-error' : undefined}>
+        {Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select>
+      <FieldError id={id + '-error'} errors={[fieldState.error]} />
+    </Field>
+  )
+}
+
+const WritingProfileForm = ({ creator, onSuccess }: {
+  creator: CreatorWritingProfile
+  onSuccess: (message: string) => void
+}): ReactNode => {
+  const { personaId, profile, hasCustomProfile } = creator
+  const { control, onSubmit, pending } = useActionForm({
+    schema: writingProfileSchema,
+    defaultValues: { personaId, ...profile },
+    action: saveWritingProfileAction,
+    onSuccess: () => onSuccess('Perfil salvo.'),
+  })
+  const reset = useAction(() => resetWritingProfileAction(personaId), () => onSuccess('Perfil restaurado para o padrão neutro.'))
+  const remove = useAction(() => deleteWritingProfileAction(personaId), () => onSuccess('Perfil personalizado excluído.'))
+  const { errors } = useFormState({ control })
+  const { field: lowercaseI } = useController({ control, name: 'lowercaseI' })
+  const lowercaseId = useId()
+  const busy = pending || reset.pending || remove.pending
+
+  return (
+    <form onSubmit={onSubmit}>
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <ProfileSelect control={control} name="capitalization" label="Capitalização" options={{
+            sentence: 'Frase padrão', lowercase: 'Tudo minúsculo', title: 'Título',
+          }} />
+          <ProfileSelect control={control} name="punctuation" label="Pontuação" options={{
+            standard: 'Padrão', minimal: 'Mínima', expressive: 'Expressiva',
+          }} />
+          <ProfileSelect control={control} name="sentenceLength" label="Tamanho das frases" options={{
+            short: 'Curtas', medium: 'Médias', long: 'Longas',
+          }} />
+          <ProfileSelect control={control} name="emojiUse" label="Uso de emojis" options={{
+            none: 'Nenhum', sparingly: 'Moderado', frequent: 'Frequente',
+          }} />
+        </div>
+        <Field orientation="horizontal">
+          <input type="checkbox" id={lowercaseId} name={lowercaseI.name} ref={lowercaseI.ref}
+            checked={lowercaseI.value} onBlur={lowercaseI.onBlur} onChange={(event) => lowercaseI.onChange(event.currentTarget.checked)} />
+          <FieldLabel htmlFor={lowercaseId}>Usar "i" minúsculo</FieldLabel>
+        </Field>
+        <TextField control={control} name="tone" label="Tom de voz" maxLength={200} />
+        <TextareaField control={control} name="vocabulary" label="Vocabulário e gírias" maxLength={1000} rows={2} />
+        <TextareaField control={control} name="examples" label="Exemplos de estilo (referência, nunca copiados)" maxLength={3000} rows={3} />
+        <TextareaField control={control} name="exclusions" label="Exclusões explícitas" maxLength={1500} rows={2} />
+        {errors.root?.message && <FieldError>{errors.root.message}</FieldError>}
+        {reset.error && <FieldError>{reset.error}</FieldError>}
+        {remove.error && <FieldError>{remove.error}</FieldError>}
+        <div className="flex flex-wrap gap-2">
+          <PendingButton type="submit" pending={pending}>Salvar perfil</PendingButton>
+          <PendingButton type="button" variant="outline" pending={reset.pending} onClick={reset.run}>Restaurar padrão neutro</PendingButton>
+          <PendingButton type="button" variant="ghost" pending={remove.pending} disabled={!hasCustomProfile} onClick={remove.run}>Excluir perfil</PendingButton>
+        </div>
+      </fieldset>
+    </form>
+  )
+}
+
+const WritingProfileCard = ({ creators, selectedCreator, onSelect }: {
+  creators: CreatorWritingProfile[]
+  selectedCreator: CreatorWritingProfile | null
+  onSelect: (id: number | null) => void
+}): ReactNode => {
+  const id = useId()
+  const [status, setStatus] = useState<{ personaId: number; message: string }>()
+
+  return (
+    <Card>
+      <CardHeader><CardTitle><h2>Perfil de escrita da criadora</h2></CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        {creators.length ? (
+          <Field>
+            <FieldLabel htmlFor={id}>Criadora</FieldLabel>
+            <select id={id} className={SELECT_CLASS} value={selectedCreator?.personaId ?? ''} onChange={(event) => {
+              setStatus(undefined)
+              onSelect(Number(event.currentTarget.value) || null)
+            }}>
+              <option value="">Selecione uma criadora</option>
+              {creators.map(({ personaId, personaName }) => <option key={personaId} value={personaId}>{personaName}</option>)}
+            </select>
+          </Field>
+        ) : <p className="text-muted-foreground">Crie uma persona na Visão geral para configurar perfis de escrita e gerar rascunhos.</p>}
+        {selectedCreator && (
+          <>
+            <Badge variant="secondary">
+              {selectedCreator.hasCustomProfile
+                ? selectedCreator.isNeutralDefault ? 'Padrão neutro salvo' : 'Perfil personalizado salvo'
+                : 'Sem perfil salvo (padrão neutro)'}
+            </Badge>
+            <WritingProfileForm
+              key={selectedCreator.personaId + ':' + (selectedCreator.updatedAt ?? 'none')}
+              creator={selectedCreator}
+              onSuccess={(message) => setStatus({ personaId: selectedCreator.personaId, message })}
+            />
+            {status?.personaId === selectedCreator.personaId && <p role="status">{status.message}</p>}
+          </>
+        )}
+        <p className="text-xs text-muted-foreground">As edições feitas nos rascunhos não são salvas automaticamente como feedback.</p>
       </CardContent>
     </Card>
   )
@@ -224,33 +351,32 @@ const VisualAnalysisSection = ({ bookmarkId, hasImage }: { bookmarkId: number; h
   )
 }
 
-const DraftSection = ({ bookmarkId }: { bookmarkId: number }): ReactNode => {
+const DraftSection = ({ bookmarkId, creator }: { bookmarkId: number; creator: CreatorWritingProfile | null }): ReactNode => {
   const angleId = useId()
   const draftId = useId()
   const draftField = useRef<HTMLTextAreaElement>(null)
   const [angle, setAngle] = useState('')
-  const [draft, setDraft] = useState<string>()
+  const [draft, setDraft] = useState<EditorialDraft>()
   const [error, setError] = useState<string>()
   const [copyState, setCopyState] = useState<'copied' | 'failed'>()
   const [pending, startTransition] = useTransition()
 
   const generate = (): void => {
+    if (!creator || pending) return
     setCopyState(undefined)
     setError(undefined)
+    setDraft(undefined)
     startTransition(async () => {
-      const result = await settle(() => draftEditorialBookmarkAction({ bookmarkId, angle }))
-      if (result.ok) setDraft(result.value.text)
-      else {
-        setDraft(undefined)
-        setError(result.error)
-      }
+      const result = await settle(() => draftEditorialBookmarkAction({ bookmarkId, personaId: creator.personaId, angle }))
+      if (result.ok) setDraft(result.value)
+      else setError(result.error)
     })
   }
 
   const copyDraft = async (): Promise<void> => {
     if (draft === undefined) return
     try {
-      await navigator.clipboard.writeText(draft)
+      await navigator.clipboard.writeText(draft.text)
       setCopyState('copied')
     } catch {
       draftField.current?.focus()
@@ -262,21 +388,26 @@ const DraftSection = ({ bookmarkId }: { bookmarkId: number }): ReactNode => {
   return (
     <section className="space-y-3 border-t pt-4">
       <h3 className="font-semibold">Rascunho editável</h3>
+      <p className="text-sm text-muted-foreground">
+        {creator ? 'Criadora selecionada: ' + creator.personaName : 'Selecione uma criadora para gerar um rascunho.'}
+      </p>
       <Field>
         <FieldLabel htmlFor={angleId}>Foco ou ângulo (opcional)</FieldLabel>
         <Input id={angleId} value={angle} maxLength={300} onChange={(event) => setAngle(event.currentTarget.value)} />
       </Field>
-      <PendingButton pending={pending} onClick={generate}>Gerar rascunho</PendingButton>
+      <PendingButton pending={pending} disabled={!creator} onClick={generate}>Gerar rascunho</PendingButton>
       {error && <FieldError>{error}</FieldError>}
-      {draft !== undefined && (
+      {draft && (
         <>
+          <Badge>Sugestão do modelo · {draft.model} · {draft.personaName}</Badge>
+          <p className="text-sm text-muted-foreground">Sugestão gerada pelo modelo local usando apenas o perfil desta criadora. Revise e edite antes de copiar.</p>
           <Field>
             <FieldLabel htmlFor={draftId}>Rascunho editável</FieldLabel>
-            <Textarea id={draftId} rows={8} ref={draftField} value={draft} onChange={(event) => {
-              setDraft(event.currentTarget.value)
+            <Textarea id={draftId} rows={8} ref={draftField} value={draft.text} onChange={(event) => {
+              setDraft({ ...draft, text: event.currentTarget.value })
               setCopyState(undefined)
             }} />
-            <p className="text-xs text-muted-foreground">{draft.length} caracteres</p>
+            <p className="text-xs text-muted-foreground">{draft.text.length} caracteres</p>
           </Field>
           <Button variant="outline" onClick={() => void copyDraft()}>Copiar rascunho</Button>
           {copyState && <p role="status">{copyState === 'copied' ? 'Copiado' : 'Texto selecionado. Use o teclado para copiar.'}</p>}
@@ -287,7 +418,7 @@ const DraftSection = ({ bookmarkId }: { bookmarkId: number }): ReactNode => {
   )
 }
 
-const ReferenceWorkspace = ({ bookmark }: { bookmark: EditorialBookmark }): ReactNode => (
+const ReferenceWorkspace = ({ bookmark, creator }: { bookmark: EditorialBookmark; creator: CreatorWritingProfile | null }): ReactNode => (
   <>
     <section aria-label="Material original" className="space-y-2">
       <p className="font-medium wrap-anywhere">{bookmark.referenceUrl}</p>
@@ -297,12 +428,14 @@ const ReferenceWorkspace = ({ bookmark }: { bookmark: EditorialBookmark }): Reac
     </section>
     <AnalysisSection bookmarkId={bookmark.id} />
     <VisualAnalysisSection bookmarkId={bookmark.id} hasImage={Boolean(bookmark.imageFile)} />
-    <DraftSection bookmarkId={bookmark.id} />
+    <DraftSection key={creator?.personaId} bookmarkId={bookmark.id} creator={creator} />
   </>
 )
 
 export const EditorialPage = (): ReactNode => {
-  const { bookmarks } = useLoaderData<EditorialScreen>()
+  const { bookmarks, creators } = useLoaderData<EditorialScreen>()
+  const [creatorId, setCreatorId] = useState<number | null>(null)
+  const creator = creators.find(({ personaId }) => personaId === creatorId) ?? null
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [lastSavedId, setLastSavedId] = useState<number>()
   const selected = bookmarks.find(({ id }) => id === selectedId)
@@ -316,12 +449,13 @@ export const EditorialPage = (): ReactNode => {
             bookmarks={bookmarks} selectedId={selectedId} onSelect={setSelectedId}
             onDelete={(id) => setSelectedId((current) => current === id ? null : current)}
           />
+          <WritingProfileCard creators={creators} selectedCreator={creator} onSelect={setCreatorId} />
         </div>
         <Card className="min-w-0">
           <CardHeader><CardTitle><h2>Área editorial</h2></CardTitle></CardHeader>
           <CardContent className="space-y-4">
             {selected
-              ? <ReferenceWorkspace key={selected.id} bookmark={selected} />
+              ? <ReferenceWorkspace key={selected.id} bookmark={selected} creator={creator} />
               : <p className="text-muted-foreground">Selecione uma referência salva na biblioteca para ver a análise editorial somente leitura, analisar a imagem e gerar um rascunho.</p>}
           </CardContent>
         </Card>

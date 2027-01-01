@@ -1,5 +1,3 @@
-import { type Result, failure, success } from '@/lib/result'
-
 export interface EditorialImageMeta {
   width: number
   height: number
@@ -31,9 +29,46 @@ export interface EditorialAnalysis {
   cues: EditorialCue[]
 }
 
+export interface WritingProfile {
+  capitalization: 'sentence' | 'lowercase' | 'title'
+  lowercaseI: boolean
+  punctuation: 'standard' | 'minimal' | 'expressive'
+  sentenceLength: 'short' | 'medium' | 'long'
+  vocabulary: string
+  emojiUse: 'none' | 'sparingly' | 'frequent'
+  tone: string
+  examples: string
+  exclusions: string
+}
+
+export const NEUTRAL_WRITING_PROFILE: Readonly<WritingProfile> = {
+  capitalization: 'sentence',
+  lowercaseI: false,
+  punctuation: 'standard',
+  sentenceLength: 'medium',
+  vocabulary: '',
+  emojiUse: 'none',
+  tone: 'neutro',
+  examples: '',
+  exclusions: '',
+}
+
+export interface CreatorWritingProfile {
+  personaId: number
+  personaName: string
+  hasCustomProfile: boolean
+  isNeutralDefault: boolean
+  profile: WritingProfile
+  updatedAt: number | null
+}
+
 export interface EditorialDraft {
   bookmarkId: number
+  personaId: number
+  personaName: string
+  model: string
   text: string
+  isModelOutput: true
   groundedIn: EditorialCue[]
 }
 
@@ -82,7 +117,7 @@ const captionFacts = (caption: string) => {
     else keywords.set(key, { spelling: word, count: 1 })
   }
   const recurring = Array.from(keywords.values()).filter(({ count }) => count > 1).sort((a, b) => b.count - a.count).slice(0, 5)
-  return { content, hashtags, mentions, recurring }
+  return { hashtags, mentions, recurring }
 }
 
 const countLabel = (count: number, singular: string, plural: string): string =>
@@ -156,37 +191,37 @@ export const analyzeEditorialBookmark = (
   bookmark: EditorialBookmark, imageMeta: EditorialImageMeta | null,
 ): EditorialAnalysis => analyzeMaterial(bookmark, imageMeta, captionFacts(bookmark.caption))
 
-const excerpt = (text: string, limit: number): string => {
-  const normalized = text.trim().replace(/\s+/g, ' ')
-  if (normalized.length <= limit) return normalized
-  const prefix = normalized.slice(0, limit)
-  const lastSpace = prefix.lastIndexOf(' ')
-  return (lastSpace > 0 ? prefix.slice(0, lastSpace) : prefix) + '…'
+export const isNeutralWritingProfile = (profile: WritingProfile): boolean =>
+  (Object.keys(NEUTRAL_WRITING_PROFILE) as (keyof WritingProfile)[]).every(
+    (key) => profile[key] === NEUTRAL_WRITING_PROFILE[key],
+  )
+
+export const parseExclusions = (raw: string): string[] =>
+  [...new Set(raw.split(/[,\r\n]/).map((phrase) => phrase.trim()).filter(Boolean))]
+
+export const findViolatedExclusion = (text: string, exclusions: string[]): string | null => {
+  const normalized = text.normalize().toLowerCase()
+  return exclusions.find((phrase) => normalized.includes(phrase.normalize().toLowerCase())) ?? null
 }
 
-export const draftEditorialText = (
-  bookmark: EditorialBookmark, imageMeta: EditorialImageMeta | null, angle = '',
-): Result<EditorialDraft> => {
-  const facts = captionFacts(bookmark.caption)
-  const analysis = analyzeMaterial(bookmark, imageMeta, facts)
-  if (!analysis.usable) return failure(MATERIAL_NEEDED + ' para gerar um rascunho.')
+const normalizeExample = (text: string): string => text.normalize().trim().replace(/\s+/g, ' ').toLowerCase()
 
-  const caption = facts.content
-  const notes = bookmark.imageNotes.trim()
-  const openingText = opening(caption || notes).replace(/[.!?]+$/, '').trim()
-  const subject = excerpt(openingText, 85)
-  const keyword = facts.recurring[0]?.spelling
-  const image = imageMeta ? 'imagem ' + IMAGE_ORIENTATION[imageMeta.orientation] : 'referência'
-  let hook = 'O que chama sua atenção nesta ' + image + '?'
-  if (keyword) hook = 'O que se destaca quando você observa ' + keyword + ' de perto?'
-  else if (subject) hook = 'Um detalhe para observar de perto: ' + subject + (subject.endsWith('…') ? '' : '.')
-  const body = excerpt(caption || notes, 260) || (imageMeta ? 'Repare no enquadramento da imagem.' : '')
-  const focus = angle.trim().replace(/[.!?]+$/, '')
-  const focusedBody = [body, focus && 'Observe com foco em ' + focus + '.'].filter(Boolean).join(' ')
-  const hashtags = Array.from(new Set(facts.hashtags)).slice(0, 3).join(' ')
-  return success({
-    bookmarkId: bookmark.id,
-    text: [hook, focusedBody, 'Conte qual detalhe chamou sua atenção.', hashtags].filter(Boolean).join('\n\n'),
-    groundedIn: analysis.cues,
-  })
+export const copiesExampleVerbatim = (text: string, examples: string): boolean => {
+  const draft = normalizeExample(text)
+  return examples.split(/\r\n?|\n/).map(normalizeExample).some(
+    (example) => Boolean(example) && (draft === example || (example.length >= 20 && draft.includes(example))),
+  )
+}
+
+export const applyProfileFormatting = (text: string, profile: WritingProfile): string => {
+  let formatted = text
+  if (profile.lowercaseI) formatted = formatted.replace(/\bI(?=(?:['’](?:m|ve|ll|d)\b|\b))/g, 'i')
+  if (profile.capitalization === 'lowercase') formatted = formatted.toLowerCase()
+  if (profile.emojiUse === 'none') {
+    formatted = formatted
+      .replace(/[#*0-9]\uFE0F?\u20E3|[\p{Extended_Pictographic}\p{Regional_Indicator}][\uFE0E\uFE0F\p{Emoji_Modifier}\u200D\u{E0020}-\u{E007F}]*/gu, '')
+      .replace(/[^\S\r\n]+/g, ' ')
+      .replace(/^ +| +$/gm, '')
+  }
+  return formatted.trim()
 }
