@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { systems } from '../src/lib/device.ts'
 import { platforms } from '../src/lib/platform.ts'
 import { deviceCommand } from '../src/server/device-command.ts'
-import { dismissalOptions, isAlert, isContent, isDismissal, requiresConsent, screenKey } from './iphone-navigation.mjs'
+import { dismissalOptions, isAlert, isBackLabel, isContent, isDismissal, requiresConsent, screenKey } from './iphone-navigation.mjs'
 import * as ig from './instagram.mjs'
 import * as tiktok from './tiktok.mjs'
 
@@ -165,7 +165,7 @@ register(
 )
 const tried = new Map()
 const exits = (els) => {
-  if (instagram ? ig.isAccountPicker(els) : els.some((e) => e.label === 'Adicionar conta')) return []
+  if (instagram ? ig.isAccountPicker(els) : tiktok.isAccountPicker(els)) return []
   return dismissalOptions(els, tried)
 }
 const describe = (els) => ({
@@ -231,22 +231,20 @@ register(
   'tocar',
   'Toca em um rótulo literal ou ponto x,y para navegação. Para dispensar uma tela opcional, escolha um rótulo de saidas. Não use para curtir nem enviar.' +
     (instagram ? ' No seletor de contas, use somente @' + handle + ' ou Fechar.' : '') +
-    (android ? ' Se não houver um botão de voltar com nome, "Voltar" usa o do Android.' : ''),
+    (android ? ' Se não houver um botão de voltar com nome, "Voltar" ou "Back" usa o do Android.' : ''),
   { alvo: string },
   ({ alvo }) => {
     const els = screen()
     const point = /^(\d+),(\d+)$/.exec(alvo)
     // O Android tem um botão de voltar do sistema. Ele fecha listas e comentários que não mostram um botão com nome.
-    if (android && /^(?:fechar(?: comentários)?|voltar)$/i.test(alvo) && !els.some((e) => e.label === alvo)) {
+    if (android && isBackLabel(alvo) && !els.some((e) => e.label === alvo)) {
       if (els.some((e) => e.role === 'text_field' && e.value))
         throw Error('Há um rascunho aberto. Confira a tela antes de voltar.')
       watched = ''
       iph('button', 'back')
       return clock()
     }
-    if (android && !instagram && progress.started && els.some((e) => e.label === 'Adicionar conta'))
-      throw Error('Não troque de conta durante a sessão. Use Voltar.')
-    if (instagram && /^(?:fechar(?: comentários)?|voltar|close(?: comments)?|back)$/i.test(alvo)) {
+    if (instagram && isBackLabel(alvo)) {
       const gesture = ig.dismissComments(els)
       if (gesture) {
         watched = ''
@@ -260,7 +258,10 @@ register(
         ? f && +point[1] >= f.x && +point[1] <= f.x + f.w && +point[2] >= f.y && +point[2] <= f.y + f.h
         : e.label === alvo || (instagram && ig.matchesAccountTarget(e, alvo))
     })
-    if (progress.started && hits.some((e) => e.label === 'Mudar de conta'))
+    if (!instagram && progress.started && tiktok.isAccountPicker(els) &&
+      !(isBackLabel(alvo) && hits.length === 1 && hits[0].role === 'button' && hits[0].enabled !== false))
+      throw Error('Não troque de conta durante a sessão. Use Voltar.')
+    if (progress.started && hits.some((e) => tiktok.labels.switchAccount.test(e.label?.trim() ?? '')))
       throw Error('Não troque de conta durante a sessão.')
     const picker = instagram && ig.isAccountPicker(els)
     if (hits.some(requiresConsent)) throw Error('Não aceite termos ou permissões nem abra os ajustes. Consulte as saídas em ler.')
@@ -269,11 +270,7 @@ register(
       alvo.includes('=') ||
       (instagram && !ig.canNavigate(els, hits, handle, !!progress.started)) ||
       (!point && !hits.length) ||
-      hits.some((e) =>
-        /^(curtir vídeo|vídeo curtido|seguir |publicar|enviar|compartilhar vídeo|adicionar aos favoritos|editar perfil|editar$|sair da conta)/i.test(
-          e.label || '',
-        ),
-      )
+      (!instagram && hits.some(tiktok.blocksTap))
     ) {
       if (picker) throw Error(progress.started
         ? 'A sessão já começou. Feche o seletor sem trocar de conta.'
@@ -355,20 +352,16 @@ const likeAttempts = new Set(
 register('curtir', 'Curte vídeo após reprodução completa confirmada.', { autor: string }, async ({ autor }) => {
   const els = activeScreen()
   const reel = instagram ? ig.reel(els) : undefined
-  const available = instagram ? reel?.author === autor && !reel.liked
-    : els.some((e) => e.role === 'button' && e.label === autor && autor.startsWith('@'))
-      && els.some((e) => /^Curtir vídeo/i.test(e.label))
-  if (!available || watched !== autor || likeAttempts.size >= 5 || likeAttempts.has(autor))
+  const like = instagram ? (reel?.author === autor && !reel.liked && reel.like) : tiktok.likeButton(els, autor)
+  if (!like || watched !== autor || likeAttempts.size >= 5 || likeAttempts.has(autor))
     throw Error('Curtida indisponível.')
   likeAttempts.add(autor)
   save(likeRequest + autor)
+  tapControl(like)
   if (instagram) {
-    tapControl(reel.like)
     await wait(600)
     const after = ig.reel(screen())
     if (after?.author !== autor || !after.liked) throw Error('Curtida não confirmada. Não repita o toque.')
-  } else {
-    iph('tap', 'role=button label~="Curtir vídeo"', '--no-wait')
   }
   progress.likes.push(autor)
   save(instagram ? 'Curtida confirmada em ' + autor : undefined)
@@ -400,10 +393,9 @@ const postInstagramComment = async (comments, message) => {
   active()
   tapControl(publish)
 }
-const commentsButton = (e) => !!e.label?.startsWith('Leia ou adicione comentários')
 /** No Android, o campo só existe com os comentários abertos. Um rascunho antigo impede o envio. */
 const openTikTokComments = async () => {
-  tapControl(activeScreen().find(commentsButton) ?? {})
+  tapControl(tiktok.commentsButton(activeScreen()) ?? {})
   await wait(1200)
   const fields = activeScreen().filter((e) => e.role === 'text_field')
   if (fields.length !== 1 || fields[0].value) throw Error('Campo de comentário ausente ou com rascunho.')
@@ -419,7 +411,7 @@ register(
       const els = activeScreen()
       const reel = instagram ? ig.reel(els) : undefined
       const correctVideo = instagram ? reel?.author === data.autor
-        : els.some((e) => e.label === data.autor) && els.some((e) => android ? commentsButton(e) : e.role === 'text_field')
+        : els.some((e) => e.label === data.autor) && (android ? tiktok.commentsButton(els) : els.some((e) => e.role === 'text_field'))
       if (
         watched !== data.autor ||
         !data.autor.startsWith('@') ||
@@ -452,12 +444,14 @@ register(
       iph('tap', 'role=text_field', '--no-wait')
       if (android) await wait(900)
       if (iph('type', data.comentario).value !== data.comentario) throw Error('Texto divergente. Revise o rascunho.')
-      if (!screen().some((e) => e.label === 'Publicar comentário')) throw Error('Botão de publicar ausente.')
-      iph('tap', 'role=button label="Publicar comentário"', '--no-wait')
+      const publish = tiktok.publishButton(screen(), data.comentario)
+      if (!publish) throw Error('Botão de publicar ausente.')
+      tapControl(publish)
     }
     await wait(1500)
-    if (!instagram && screen().some(commentsButton)) {
-      iph('tap', 'role=button label~="Leia ou adicione comentários"', '--no-wait')
+    const closedComments = !instagram && tiktok.commentsButton(screen())
+    if (closedComments) {
+      tapControl(closedComments)
       await wait(1200)
     }
     // No Android, o comentário publicado pode ser tocável ou vir junto do nome de quem escreveu.

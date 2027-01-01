@@ -23,22 +23,44 @@ const permissionApp = /permissioncontroller|packageinstaller/
 const problem = (code, message, extra = {}) =>
   Object.assign(Error(message), { answer: { ok: false, error: { code, message }, ...extra } })
 
+const isTcpSerial = (id) => {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*:\d{1,5}$/.test(id ?? '')) return false
+  const port = Number(id.slice(id.lastIndexOf(':') + 1))
+  return port >= 1 && port <= 65535
+}
+
+let reconnecting
+const reconnectTcp = () => reconnecting ??= (async () => {
+  await run('adb', ['disconnect', serial], { timeout: 5_000 }).catch(() => {})
+  const { stdout } = await run('adb', ['connect', serial], { timeout: 10_000 }).catch(() => ({ stdout: '' }))
+  return /^(?:already )?connected to /m.test(stdout)
+})().finally(() => { reconnecting = undefined })
+
 const adb = async (...command) => {
-  try {
+  const runCommand = async () => {
     const { stdout } = await run('adb', [...(serial ? ['-s', serial] : []), ...command], { timeout: 15_000, maxBuffer: 64e6, encoding: 'buffer' })
     return stdout
+  }
+  try {
+    return await runCommand()
   } catch (error) {
     if (error.code === 'ENOENT') throw problem('adb_missing', 'O adb não está instalado neste Mac.')
     if (error.killed) throw problem('ax_timeout', 'O Android demorou a responder.')
     const detail = String(error.stderr ?? '')
     if (/unauthorized/.test(detail)) throw problem('unauthorized', 'Permita a depuração USB na tela do Android.')
-    if (/not found|offline|no devices/.test(detail)) throw problem('not_connected', 'O Android não está conectado.')
+    if (/not found|offline|no devices/.test(detail)) {
+      if (isTcpSerial(serial) && await reconnectTcp()) {
+        const stdout = await runCommand().catch(() => null)
+        if (stdout !== null) return stdout
+      }
+      throw problem('not_connected', 'O Android não está conectado.')
+    }
     throw problem('adb_failed', detail.trim().slice(0, 300) || 'O adb falhou.')
   }
 }
 const shell = async (command) => String(await adb('shell', command)).replaceAll('\r', '')
 
-const agent = async (...command) => {
+const runAgent = async (...command) => {
   let output
   try {
     output = (await run(process.execPath, [agentBin, ...command, '--platform', 'android', '--serial', serial, '--session', `farm-${serial.replace(/\W/g, '-')}`, '--json'],
@@ -51,6 +73,17 @@ const agent = async (...command) => {
   const answer = JSON.parse(output)
   if (!answer.success) throw problem(/timeout/i.test(answer.error?.code) ? 'ax_timeout' : 'agent_failed', answer.error?.message ?? 'O agent-device falhou.')
   return answer.data
+}
+
+const agent = async (...command) => {
+  try {
+    return await runAgent(...command)
+  } catch (error) {
+    if (isTcpSerial(serial) && /offline|not found|no devices/i.test(error.message) && await reconnectTcp()) {
+      return runAgent(...command)
+    }
+    throw error
+  }
 }
 
 /** App em foco, tamanho do ponto e bloqueio, em uma única ida ao aparelho. */
@@ -74,6 +107,16 @@ const look = async () => {
 
 const press = ({ x, y }, scale) => agent('press', String(Math.round(x * scale)), String(Math.round(y * scale)))
 
+const findUserActivity = async (bundle) => {
+  const users = [...(await shell('pm list users')).matchAll(/UserInfo\{(\d+):[^}]*\}\s+running/g)].map((m) => m[1])
+  for (const user of users) {
+    const out = String(await adb('shell', 'cmd', 'package', 'resolve-activity', '--user', user, '--brief', bundle)).replaceAll('\r', '')
+    const component = out.split('\n').map((line) => line.trim()).find((line) => /^[\w.]+\/[\w.$]+$/.test(line))
+    if (component) return { user, component }
+  }
+  return null
+}
+
 const launch = async (bundle, ...options) => {
   // Um pedido de permissão fica por cima do app. Recusar é a única resposta que a sessão pode dar.
   const { bundle: front } = await status()
@@ -83,8 +126,20 @@ const launch = async (bundle, ...options) => {
     if (deny) await agent('press', String(Math.round(deny.rect.x + deny.rect.width / 2)), String(Math.round(deny.rect.y + deny.rect.height / 2)))
     else await shell('input keyevent KEYCODE_BACK')
   }
+  const restart = options.includes('--restart')
   // O teclado auxiliar é o único que aceita acentos. O comando `close` devolve o teclado da pessoa.
-  await agent('open', bundle, '--test-ime', '--no-snapshot', ...(options.includes('--restart') ? ['--relaunch'] : []))
+  try {
+    await agent('open', bundle, '--test-ime', '--no-snapshot', ...(restart ? ['--relaunch'] : []))
+    return {}
+  } catch (error) {
+    if (!/No package found matching/i.test(error.message)) throw error
+  }
+  // Perfis de trabalho (como Island) instalam o app em um usuário Android secundário em execução.
+  const found = await findUserActivity(bundle)
+  if (!found) throw problem('agent_failed', `No package found matching "${bundle}".`)
+  if (restart) await adb('shell', 'am', 'force-stop', '--user', found.user, bundle)
+  await adb('shell', 'am', 'start', '--user', found.user, '-n', found.component)
+  await wait(1200)
   return {}
 }
 
