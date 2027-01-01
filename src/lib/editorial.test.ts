@@ -132,11 +132,13 @@ describe('writing profile', () => {
     expect(isNeutralWritingProfile({ ...NEUTRAL_WRITING_PROFILE, exclusions: 'promoção' })).toBe(false)
   })
 
-  it('parses explicit exclusions and checks them without regard to case', () => {
-    const exclusions = parseExclusions(' , oferta relâmpago \r\n grátis, oferta relâmpago\n')
-    expect(exclusions).toEqual(['oferta relâmpago', 'grátis'])
+  it('parses explicit exclusions and matches whole words without false substring hits', () => {
+    const exclusions = parseExclusions(' , oferta relâmpago \r\n bora, grátis, oferta relâmpago\n🔥')
+    expect(exclusions).toEqual(['oferta relâmpago', 'bora', 'grátis', '🔥'])
     expect(findViolatedExclusion('Uma OFERTA RELÂMPAGO!', exclusions)).toBe('oferta relâmpago')
-    expect(findViolatedExclusion('Só cheguei agora.', exclusions)).toBeNull()
+    expect(findViolatedExclusion('Bora testar!', exclusions)).toBe('bora')
+    expect(findViolatedExclusion('Sem fogo 🔥 aqui.', exclusions)).toBe('🔥')
+    expect(findViolatedExclusion('Embora seja tarde, cheguei no topo com amor.', exclusions)).toBeNull()
   })
 
   it('detects exact matches and embedded long examples after normalizing case and spacing', () => {
@@ -147,10 +149,10 @@ describe('writing profile', () => {
     expect(copiesExampleVerbatim('Qualquer texto.', '\n   ')).toBe(false)
   })
 
-  it('lowercases whole drafts or English I, and strips emoji sequences without merging lines', () => {
-    expect(applyProfileFormatting(" I picked basil 😀  \n\n I'M in. I’ve tried it. I'm ready! \nIvy and IG stay. 👍🏽 🇧🇷 2️⃣ 👩‍🌾 ", {
+  it('lowercases whole drafts or English I, and strips emoji sequences while preserving ©, ® and ™', () => {
+    expect(applyProfileFormatting(" I picked basil 😀  \n\n I'M in. I’ve tried it. I'm ready! \nMarca® e Ivy©™ e IG stay. 👍🏽 🇧🇷 2️⃣ 👩‍🌾 ", {
       ...NEUTRAL_WRITING_PROFILE, lowercaseI: true,
-    })).toBe("i picked basil\n\ni'M in. i’ve tried it. i'm ready!\nIvy and IG stay.")
+    })).toBe("i picked basil\n\ni'M in. i’ve tried it. i'm ready!\nMarca® e Ivy©™ e IG stay.")
     expect(applyProfileFormatting('ÁGUA 🌱', {
       ...NEUTRAL_WRITING_PROFILE, capitalization: 'lowercase', emojiUse: 'sparingly',
     })).toBe('água 🌱')

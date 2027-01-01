@@ -199,9 +199,18 @@ export const isNeutralWritingProfile = (profile: WritingProfile): boolean =>
 export const parseExclusions = (raw: string): string[] =>
   [...new Set(raw.split(/[,\r\n]/).map((phrase) => phrase.trim()).filter(Boolean))]
 
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const WORD_START = /^[\p{L}\p{N}]/u
+const WORD_END = /[\p{L}\p{N}]$/u
+
 export const findViolatedExclusion = (text: string, exclusions: string[]): string | null => {
-  const normalized = text.normalize().toLowerCase()
-  return exclusions.find((phrase) => normalized.includes(phrase.normalize().toLowerCase())) ?? null
+  const normalized = text.normalize()
+  return exclusions.find((phrase) => {
+    const term = phrase.normalize()
+    const start = WORD_START.test(term) ? '(?<![\\p{L}\\p{N}])' : ''
+    const end = WORD_END.test(term) ? '(?![\\p{L}\\p{N}])' : ''
+    return new RegExp(start + escapeRegex(term) + end, 'iu').test(normalized)
+  }) ?? null
 }
 
 const normalizeExample = (text: string): string => text.normalize().trim().replace(/\s+/g, ' ').toLowerCase()
@@ -219,7 +228,7 @@ export const applyProfileFormatting = (text: string, profile: WritingProfile): s
   if (profile.capitalization === 'lowercase') formatted = formatted.toLowerCase()
   if (profile.emojiUse === 'none') {
     formatted = formatted
-      .replace(/[#*0-9]\uFE0F?\u20E3|[\p{Extended_Pictographic}\p{Regional_Indicator}][\uFE0E\uFE0F\p{Emoji_Modifier}\u200D\u{E0020}-\u{E007F}]*/gu, '')
+      .replace(/[#*0-9]\uFE0F?\u20E3|(?![©®™])[\p{Extended_Pictographic}\p{Regional_Indicator}][\uFE0E\uFE0F\p{Emoji_Modifier}\u200D\u{E0020}-\u{E007F}]*/gu, '')
       .replace(/[^\S\r\n]+/g, ' ')
       .replace(/^ +| +$/gm, '')
   }
