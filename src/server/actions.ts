@@ -1,18 +1,23 @@
 import { nowInSeconds } from '@/lib/dates'
+import { type EditorialAnalysis, type EditorialDraft, analyzeEditorialBookmark, draftEditorialText } from '@/lib/editorial'
 import type { Platform } from '@/lib/platform'
 import { inTransaction } from '@/server/db'
 import { pinDefaultIphone } from '@/server/devices'
-import { removeMedia, savePhoto } from '@/server/media'
+import { readEditorialImageMeta, removeMedia, saveEditorialImage, savePhoto } from '@/server/media'
 import { type Result, failure, success } from '@/lib/result'
 import {
   deleteAccount, deleteDevice, deletePersona, deletePhoto, deleteWarmup, findAccountOwner, getAccount, getDevice, getPersona,
   insertAccount, insertDevice, insertPersona, insertPhoto, insertWarmup, listDevices, listPhotos, renameDevice, setAccountDevice,
   setDeviceAccounts, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup, updateWarmupRule,
+  deleteEditorialBookmark, getEditorialBookmark, insertEditorialBookmark,
 } from '@/server/store'
 import { type UpdateStatus, checkUpdate, startUpdate } from '@/server/update'
 import { validate } from '@/server/validate'
 import { type NewAccountInput, newAccountSchema } from '@/schemas/account'
 import { type EditDeviceInput, type NewDeviceInput, editDeviceSchema, newDeviceSchema } from '@/schemas/device'
+import {
+  type DraftEditorialInput, type SaveEditorialBookmarkInput, analyzeEditorialSchema, draftEditorialSchema, saveEditorialBookmarkSchema,
+} from '@/schemas/editorial'
 import { idSchema } from '@/schemas/id'
 import {
   type EditPersonaInput, type NewPersonaInput, type NewPhotosInput, editPersonaSchema, newPersonaSchema, newPhotosSchema,
@@ -22,6 +27,44 @@ import { type SaveWarmupInput, type WarmupRuleInput, saveWarmupSchema, warmupRul
 const PERSONA_GONE = 'Essa persona não existe mais.'
 const PHOTO_GONE = 'Essa foto não existe mais.'
 const DEVICE_GONE = 'Esse aparelho não existe mais.'
+
+export const saveEditorialBookmarkAction = async (input: SaveEditorialBookmarkInput): Promise<Result<number>> => {
+  const fields = validate(saveEditorialBookmarkSchema, input)
+  if (!fields.ok) return fields
+  const { image, ...bookmark } = fields.value
+  const saved = image ? await saveEditorialImage(image) : success(null)
+  if (!saved.ok) return saved
+
+  try {
+    return success(insertEditorialBookmark({ ...bookmark, imageFile: saved.value }))
+  } catch (error) {
+    if (saved.value) await removeMedia([saved.value])
+    throw error
+  }
+}
+
+export const deleteEditorialBookmarkAction = async (id: number): Promise<Result<null>> => {
+  const parsed = validate(idSchema, id)
+  if (!parsed.ok) return failure('Select a saved reference to delete.')
+  await removeMedia(deleteEditorialBookmark(parsed.value))
+  return success(null)
+}
+
+export const analyzeEditorialBookmarkAction = async (bookmarkId: number): Promise<Result<EditorialAnalysis>> => {
+  const fields = validate(analyzeEditorialSchema, { bookmarkId })
+  const bookmark = fields.ok ? getEditorialBookmark(fields.value.bookmarkId) : null
+  if (!bookmark) return failure('Select a saved reference to analyze.')
+  return success(analyzeEditorialBookmark(bookmark, await readEditorialImageMeta(bookmark.imageFile)))
+}
+
+export const draftEditorialBookmarkAction = async (input: DraftEditorialInput): Promise<Result<EditorialDraft>> => {
+  const fields = validate(draftEditorialSchema, input)
+  const missing = 'Select a saved reference to draft.'
+  if (!fields.ok) return fields.field === 'angle' ? fields : failure(missing)
+  const bookmark = getEditorialBookmark(fields.value.bookmarkId)
+  if (!bookmark) return failure(missing)
+  return draftEditorialText(bookmark, await readEditorialImageMeta(bookmark.imageFile), fields.value.angle)
+}
 
 /** Salva todas as fotos ou nenhuma. */
 const savePhotos = async (photos: File[]): Promise<Result<string[]>> => {

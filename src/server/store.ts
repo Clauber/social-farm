@@ -1,6 +1,7 @@
-import { getDb, inTransaction } from '@/server/db'
+import { getDb, inTransaction, readExistingDatabase } from '@/server/db'
 import { nowInSeconds } from '@/lib/dates'
 import type { Device } from '@/lib/device'
+import type { EditorialBookmark } from '@/lib/editorial'
 import type { Platform } from '@/lib/platform'
 import type { TikTokProfile, TikTokVideo } from '@/server/tiktok'
 import type {
@@ -23,6 +24,33 @@ const all = <Row>(sql: string, ...params: (string | number)[]): Row[] =>
   getDb().prepare(sql).all(...params) as Row[]
 
 const one = <Row>(sql: string, ...params: (string | number)[]): Row | null => all<Row>(sql, ...params)[0] ?? null
+
+const EDITORIAL_COLUMNS = `
+  id, reference_url AS referenceUrl, caption, image_file AS imageFile, image_notes AS imageNotes, created_at AS createdAt
+`
+
+export const listEditorialBookmarks = (): EditorialBookmark[] =>
+  all<EditorialBookmark>(`SELECT ${EDITORIAL_COLUMNS} FROM editorial_bookmarks ORDER BY created_at DESC, id DESC`)
+
+export const getEditorialBookmark = (id: number): EditorialBookmark | null =>
+  readExistingDatabase((db) => {
+    const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'editorial_bookmarks'").get()
+    if (!table) return null
+    const row = db.prepare(`SELECT ${EDITORIAL_COLUMNS} FROM editorial_bookmarks WHERE id = ?`).get(id)
+    return (row as EditorialBookmark | undefined) ?? null
+  })
+
+export const insertEditorialBookmark = (
+  { referenceUrl, caption, imageFile, imageNotes }: Omit<EditorialBookmark, 'id' | 'createdAt'>,
+): number =>
+  Number(getDb().prepare(
+    'INSERT INTO editorial_bookmarks (reference_url, caption, image_file, image_notes, created_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(referenceUrl, caption, imageFile, imageNotes, nowInSeconds()).lastInsertRowid)
+
+export const deleteEditorialBookmark = (id: number): string[] => {
+  const removed = getDb().prepare('DELETE FROM editorial_bookmarks WHERE id = ? RETURNING image_file AS imageFile').get(id)
+  return typeof removed?.imageFile === 'string' ? [removed.imageFile] : []
+}
 
 interface PhotoRow extends Omit<Photo, 'isMain'> {
   isMain: number

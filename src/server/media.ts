@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import type { EditorialImageMeta } from '@/lib/editorial'
+import { parseImageMeta } from '@/lib/image-meta'
 import { ensureDataDirs, mediaDir } from '@/server/paths'
 import { type Result, failure, success } from '@/lib/result'
 
@@ -30,6 +32,38 @@ export const readMedia = (name: string): Promise<Buffer> => readFile(path.join(m
 
 export const removeMedia = async (names: string[]): Promise<void> => {
   await Promise.all(names.filter(isMediaName).map((name) => rm(path.join(mediaDir, name), { force: true })))
+}
+
+const EDITORIAL_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+export const saveEditorialImage = async (file: File): Promise<Result<string>> => {
+  if (file.size <= 0 || file.size > EDITORIAL_IMAGE_MAX_BYTES) {
+    return failure('Choose an image between 1 byte and 10 MiB.', 'image')
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const meta = parseImageMeta(bytes)
+  if (!meta) return failure('Choose a PNG, JPEG or WebP image.', 'image')
+
+  const extension = meta.format === 'jpeg' ? 'jpg' : meta.format
+  const name = `editorial-${randomUUID()}.${extension}`
+  ensureDataDirs()
+  try {
+    await writeFile(path.join(mediaDir, name), bytes)
+  } catch (error) {
+    await removeMedia([name])
+    throw error
+  }
+  return success(name)
+}
+
+export const readEditorialImageMeta = async (file: string | null): Promise<EditorialImageMeta | null> => {
+  if (!file || !file.startsWith('editorial-') || !isMediaName(file)) return null
+  try {
+    return parseImageMeta(await readMedia(file))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
 }
 
 /** O sips do macOS também lê HEIC, o formato padrão das fotos do iPhone. */
