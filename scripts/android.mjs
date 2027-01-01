@@ -23,22 +23,44 @@ const permissionApp = /permissioncontroller|packageinstaller/
 const problem = (code, message, extra = {}) =>
   Object.assign(Error(message), { answer: { ok: false, error: { code, message }, ...extra } })
 
+const isTcpSerial = (id) => {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*:\d{1,5}$/.test(id ?? '')) return false
+  const port = Number(id.slice(id.lastIndexOf(':') + 1))
+  return port >= 1 && port <= 65535
+}
+
+let reconnecting
+const reconnectTcp = () => reconnecting ??= (async () => {
+  await run('adb', ['disconnect', serial], { timeout: 5_000 }).catch(() => {})
+  const { stdout } = await run('adb', ['connect', serial], { timeout: 10_000 }).catch(() => ({ stdout: '' }))
+  return /^(?:already )?connected to /m.test(stdout)
+})().finally(() => { reconnecting = undefined })
+
 const adb = async (...command) => {
-  try {
+  const runCommand = async () => {
     const { stdout } = await run('adb', [...(serial ? ['-s', serial] : []), ...command], { timeout: 15_000, maxBuffer: 64e6, encoding: 'buffer' })
     return stdout
+  }
+  try {
+    return await runCommand()
   } catch (error) {
     if (error.code === 'ENOENT') throw problem('adb_missing', 'O adb não está instalado neste Mac.')
     if (error.killed) throw problem('ax_timeout', 'O Android demorou a responder.')
     const detail = String(error.stderr ?? '')
     if (/unauthorized/.test(detail)) throw problem('unauthorized', 'Permita a depuração USB na tela do Android.')
-    if (/not found|offline|no devices/.test(detail)) throw problem('not_connected', 'O Android não está conectado.')
+    if (/not found|offline|no devices/.test(detail)) {
+      if (isTcpSerial(serial) && await reconnectTcp()) {
+        const stdout = await runCommand().catch(() => null)
+        if (stdout !== null) return stdout
+      }
+      throw problem('not_connected', 'O Android não está conectado.')
+    }
     throw problem('adb_failed', detail.trim().slice(0, 300) || 'O adb falhou.')
   }
 }
 const shell = async (command) => String(await adb('shell', command)).replaceAll('\r', '')
 
-const agent = async (...command) => {
+const runAgent = async (...command) => {
   let output
   try {
     output = (await run(process.execPath, [agentBin, ...command, '--platform', 'android', '--serial', serial, '--session', `farm-${serial.replace(/\W/g, '-')}`, '--json'],
@@ -51,6 +73,17 @@ const agent = async (...command) => {
   const answer = JSON.parse(output)
   if (!answer.success) throw problem(/timeout/i.test(answer.error?.code) ? 'ax_timeout' : 'agent_failed', answer.error?.message ?? 'O agent-device falhou.')
   return answer.data
+}
+
+const agent = async (...command) => {
+  try {
+    return await runAgent(...command)
+  } catch (error) {
+    if (isTcpSerial(serial) && /offline|not found|no devices/i.test(error.message) && await reconnectTcp()) {
+      return runAgent(...command)
+    }
+    throw error
+  }
 }
 
 /** App em foco, tamanho do ponto e bloqueio, em uma única ida ao aparelho. */
