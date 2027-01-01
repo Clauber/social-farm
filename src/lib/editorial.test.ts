@@ -40,10 +40,14 @@ describe('local image metadata', () => {
     })
   })
 
-  it.each([0xc0, 0xc1, 0xc2])('reads JPEG frame marker %i after an APP segment', (marker) => {
+  it.each([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])('reads JPEG frame marker %i after an APP segment', (marker) => {
     expect(parseImageMeta(jpeg(marker))).toMatchObject({
       width: 512, height: 512, format: 'jpeg', orientation: 'square', aspectRatio: '1:1',
     })
+  })
+
+  it.each([0xc4, 0xc8, 0xcc])('does not treat JPEG marker %i as a frame', (marker) => {
+    expect(parseImageMeta(jpeg(marker))).toBeNull()
   })
 
   it('decodes all three WebP dimension encodings', () => {
@@ -76,38 +80,50 @@ describe('editorial analysis and drafting', () => {
     const result = analyzeEditorialBookmark(bookmark, parseImageMeta(png()))
     expect(result.usable).toBe(true)
     expect(result.cues).toEqual([
-      { source: 'caption', label: 'Opening hook', detail: 'Question · 18 characters', evidence: 'Do you grow basil?' },
-      { source: 'caption', label: 'Length and pacing', detail: '19 words · 111 characters · 2 line breaks', evidence: bookmark.caption },
-      { source: 'caption', label: 'Call to action', detail: 'Explicit call to action', evidence: 'Comment below' },
-      { source: 'caption', label: 'Hashtags', detail: 'Supplied hashtags', evidence: '#Herbs #Basil' },
-      { source: 'caption', label: 'Mentions', detail: 'Supplied mentions', evidence: '@garden' },
-      { source: 'caption', label: 'Recurring keywords', detail: 'basil × 3', evidence: 'basil' },
-      { source: 'image', label: 'Image metadata', detail: 'Dimensions, format, orientation, aspect ratio and file size',
+      { source: 'caption', label: 'Gancho de abertura', detail: 'Pergunta · 18 caracteres', evidence: 'Do you grow basil?' },
+      { source: 'caption', label: 'Tamanho e ritmo', detail: '19 palavras · 111 caracteres · 2 quebras de linha', evidence: bookmark.caption },
+      { source: 'caption', label: 'Chamada para ação', detail: 'Chamada para ação explícita', evidence: 'Comment below' },
+      { source: 'caption', label: 'Hashtags', detail: 'Hashtags na legenda', evidence: '#Herbs #Basil' },
+      { source: 'caption', label: 'Menções', detail: 'Menções na legenda', evidence: '@garden' },
+      { source: 'caption', label: 'Palavras recorrentes', detail: 'basil × 3', evidence: 'basil' },
+      { source: 'image', label: 'Metadados da imagem', detail: 'Dimensões, formato, orientação, proporção e tamanho do arquivo',
         evidence: '720 × 1280 px · PNG · vertical · 9:16 · 33 bytes' },
-      { source: 'image', label: 'Resolution', detail: 'At least 720 px on both sides', evidence: '720 × 1280 px' },
-      { source: 'image', label: 'Image notes', detail: 'Supplied by the owner', evidence: bookmark.imageNotes },
+      { source: 'image', label: 'Resolução', detail: 'Pelo menos 720 px nos dois lados', evidence: '720 × 1280 px' },
+      { source: 'image', label: 'Notas da imagem', detail: 'Notas que você adicionou', evidence: bookmark.imageNotes },
     ])
   })
 
   it('labels number and statement hooks and reports a missing CTA', () => {
     const numeric = analyzeEditorialBookmark({ ...bookmark, caption: '3 indoor herbs. Try a sunny sill.', imageFile: null, imageNotes: '' }, null)
     expect(numeric.cues).toContainEqual({
-      source: 'caption', label: 'Opening hook', detail: 'Number · 15 characters', evidence: '3 indoor herbs.',
+      source: 'caption', label: 'Gancho de abertura', detail: 'Número · 15 caracteres', evidence: '3 indoor herbs.',
     })
     const statement = analyzeEditorialBookmark({ ...bookmark, caption: 'Rosemary in the morning.', imageFile: null, imageNotes: '' }, null)
     expect(statement.cues.map(({ detail }) => detail)).toEqual([
-      'Statement · 24 characters', '4 words · 24 characters · 0 line breaks', 'No explicit call to action found in supplied caption',
+      'Afirmação · 24 caracteres', '4 palavras · 24 caracteres · 0 quebras de linha', 'Nenhuma chamada para ação explícita na legenda',
     ])
+  })
+
+  it('finds recurring Portuguese words without promoting stop words or hashtag text', () => {
+    const caption = 'Você cultiva manjericão? Você prefere manjericão no vaso? Comente! #Manjericão'
+    const input = { ...bookmark, caption, imageFile: null, imageNotes: '' }
+    expect(analyzeEditorialBookmark(input, null).cues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Palavras recorrentes', evidence: 'manjericão', detail: 'manjericão × 2' }),
+      expect.objectContaining({ label: 'Chamada para ação', evidence: 'Comente' }),
+    ]))
+    expect(draftEditorialText(input, null)).toMatchObject({
+      ok: true, value: { text: expect.stringMatching(/^O que se destaca.*manjericão.*\?[\s\S]*#Manjericão$/) },
+    })
   })
 
   it('refuses drafting and explains unusable material for URL-only and notes-only references', () => {
     const empty = { ...bookmark, caption: '  ', imageFile: null }
     expect(hasUsableMaterial(empty)).toBe(false)
     expect(analyzeEditorialBookmark(empty, null)).toMatchObject({
-      usable: false, cues: [], summary: 'Add a caption or upload an image by hand before analyzing this reference.',
+      usable: false, cues: [], summary: 'Adicione uma legenda ou envie uma imagem manualmente para analisar esta referência.',
     })
     expect(draftEditorialText(empty, null, 'basil')).toMatchObject({
-      ok: false, error: 'Add a caption or upload an image by hand before generating a draft.',
+      ok: false, error: 'Adicione uma legenda ou envie uma imagem manualmente para gerar um rascunho.',
     })
   })
 
@@ -124,7 +140,7 @@ describe('editorial analysis and drafting', () => {
     expect(hook).not.toBe('Do you grow basil?')
     expect(body).toContain('Basil needs bright light.')
     expect(body).toContain('watering routines')
-    expect(cta).toBe('Tell me which detail stood out to you.')
+    expect(cta).toBe('Conte qual detalhe chamou sua atenção.')
     expect(tags).toBe('#Herbs #Basil #Kitchen')
     expect(result.value.text).not.toContain(bookmark.referenceUrl)
   })
@@ -136,7 +152,7 @@ describe('editorial analysis and drafting', () => {
       ok: true, value: { text: expect.stringContaining('Basil in a terracotta pot.') },
     })
     expect(draftEditorialText({ ...imageOnly, imageNotes: '' }, meta)).toMatchObject({
-      ok: true, value: { text: expect.stringContaining('this vertical image') },
+      ok: true, value: { text: expect.stringContaining('nesta imagem vertical') },
     })
   })
 })

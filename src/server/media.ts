@@ -38,11 +38,11 @@ const EDITORIAL_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 
 export const saveEditorialImage = async (file: File): Promise<Result<string>> => {
   if (file.size <= 0 || file.size > EDITORIAL_IMAGE_MAX_BYTES) {
-    return failure('Choose an image between 1 byte and 10 MiB.', 'image')
+    return failure('Escolha uma imagem com até 10 MiB que não esteja vazia.', 'image')
   }
   const bytes = new Uint8Array(await file.arrayBuffer())
   const meta = parseImageMeta(bytes)
-  if (!meta) return failure('Choose a PNG, JPEG or WebP image.', 'image')
+  if (!meta) return failure('Escolha uma imagem PNG, JPEG ou WebP.', 'image')
 
   const extension = meta.format === 'jpeg' ? 'jpg' : meta.format
   const name = `editorial-${randomUUID()}.${extension}`

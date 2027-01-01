@@ -16,11 +16,11 @@ const jpegDimensions = (bytes: Uint8Array, view: DataView): Dimensions | undefin
   while (offset < bytes.length && bytes[offset] === 0xff) {
     while (bytes[offset] === 0xff) offset++
     const marker = bytes[offset++]
-    if (marker === 0xd9 || marker === 0xda || offset + 2 > bytes.length) return
+    if (marker === undefined || marker === 0xd9 || marker === 0xda || offset + 2 > bytes.length) return
     if (marker === 0x01) continue
     const size = view.getUint16(offset)
     if (size < 2 || offset + size > bytes.length) return
-    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       if (size >= 8) return [view.getUint16(offset + 5), view.getUint16(offset + 3)]
       return
     }

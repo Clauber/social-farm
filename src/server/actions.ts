@@ -1,8 +1,9 @@
 import { nowInSeconds } from '@/lib/dates'
-import { type EditorialAnalysis, type EditorialDraft, analyzeEditorialBookmark, draftEditorialText } from '@/lib/editorial'
+import { type EditorialAnalysis, type EditorialDraft, type EditorialVisualAnalysis, analyzeEditorialBookmark, draftEditorialText } from '@/lib/editorial'
 import type { Platform } from '@/lib/platform'
 import { inTransaction } from '@/server/db'
 import { pinDefaultIphone } from '@/server/devices'
+import { analyzeEditorialImageVisual } from '@/server/editorial-vision'
 import { readEditorialImageMeta, removeMedia, saveEditorialImage, savePhoto } from '@/server/media'
 import { type Result, failure, success } from '@/lib/result'
 import {
@@ -45,7 +46,7 @@ export const saveEditorialBookmarkAction = async (input: SaveEditorialBookmarkIn
 
 export const deleteEditorialBookmarkAction = async (id: number): Promise<Result<null>> => {
   const parsed = validate(idSchema, id)
-  if (!parsed.ok) return failure('Select a saved reference to delete.')
+  if (!parsed.ok) return failure('Selecione uma referência salva para excluir.')
   await removeMedia(deleteEditorialBookmark(parsed.value))
   return success(null)
 }
@@ -53,13 +54,21 @@ export const deleteEditorialBookmarkAction = async (id: number): Promise<Result<
 export const analyzeEditorialBookmarkAction = async (bookmarkId: number): Promise<Result<EditorialAnalysis>> => {
   const fields = validate(analyzeEditorialSchema, { bookmarkId })
   const bookmark = fields.ok ? getEditorialBookmark(fields.value.bookmarkId) : null
-  if (!bookmark) return failure('Select a saved reference to analyze.')
+  if (!bookmark) return failure('Selecione uma referência salva para analisar.')
   return success(analyzeEditorialBookmark(bookmark, await readEditorialImageMeta(bookmark.imageFile)))
+}
+
+export const analyzeEditorialImageAction = async (bookmarkId: number): Promise<Result<EditorialVisualAnalysis>> => {
+  const fields = validate(analyzeEditorialSchema, { bookmarkId })
+  const bookmark = fields.ok ? getEditorialBookmark(fields.value.bookmarkId) : null
+  if (!bookmark) return failure('Selecione uma referência salva para analisar a imagem.')
+  if (!bookmark.imageFile) return failure('Envie uma imagem manualmente nesta referência antes de pedir a análise visual.')
+  return await analyzeEditorialImageVisual(bookmark.id, bookmark.imageFile)
 }
 
 export const draftEditorialBookmarkAction = async (input: DraftEditorialInput): Promise<Result<EditorialDraft>> => {
   const fields = validate(draftEditorialSchema, input)
-  const missing = 'Select a saved reference to draft.'
+  const missing = 'Selecione uma referência salva para gerar um rascunho.'
   if (!fields.ok) return fields.field === 'angle' ? fields : failure(missing)
   const bookmark = getEditorialBookmark(fields.value.bookmarkId)
   if (!bookmark) return failure(missing)
