@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -261,6 +261,7 @@ describe('device publisher and captures', () => {
     })
     expect(worker.status).toBe(0)
     expect(store.getDraft([personaId], draft.id)?.status).toBe('failed')
+    expect(getDb().prepare('SELECT pid FROM publisher_workers WHERE pid = ?').all(worker.pid)).toEqual([])
   })
 
   it('keeps the last warm-up batch resumable after finished and crashed editorial reservations', async () => {
@@ -308,6 +309,32 @@ describe('device publisher and captures', () => {
     expect(await publishNextDraft(f.factory)).toBeNull()
     expect(reviewScreen([personaId]).livePublishing).toBe(false)
   })
+
+  it('shows a live worker blocked by a phone reservation as live until it stops', async () => {
+    emptyQueue()
+    const draft = await queued()
+    value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'live-blocked' }))
+    latestBatch()
+    const session = { id: 'live-blocked-session', active: true, stopping: false, pid: process.pid, jobs: [], agent: 'codex', minutes: 0, created: Date.now(), prompt: 'agent session' }
+    getDb().prepare('INSERT INTO phone_batches VALUES (?,1,?,?)').run(session.id, Date.now(), JSON.stringify(session))
+    // The claim keeps recovery waiting on the reserved phone, so this worker never reaches the publishing step.
+    const worker = spawn(process.execPath, ['scripts/editorial-worker.mjs'], { env: { ...process.env, UGC_DATA_DIR: folder, SOCIAL_FARM_LIVE_PUBLISH: '1' } })
+    const exited = new Promise<number | null>((resolve) => worker.on('exit', resolve))
+    try {
+      await new Promise((resolve, reject) => {
+        worker.stderr.on('data', (chunk) => { if (String(chunk).includes('aguarda o aparelho')) resolve(null) })
+        void exited.then(reject)
+      })
+      expect(reviewScreen([personaId]).livePublishing).toBe(true)
+    } finally {
+      worker.kill('SIGTERM')
+      expect(await exited).toBe(0)
+      getDb().prepare('UPDATE phone_batches SET active=0, payload=? WHERE id=?').run(JSON.stringify({ ...session, active: false }), session.id)
+    }
+    expect(getDb().prepare('SELECT pid FROM publisher_workers WHERE pid = ?').all(worker.pid!)).toEqual([])
+    expect(reviewScreen([personaId]).livePublishing).toBe(false)
+    expect(await recoverAbandonedClaims()).toEqual([draft.id])
+  }, 30_000)
 
   it('captures only the explicitly selected post, closes the app, and exposes scoped read routes', async () => {
     const draft = await queued()
