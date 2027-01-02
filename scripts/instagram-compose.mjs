@@ -32,7 +32,8 @@ export const composerScreen = (els) => {
   if (els.some((e) => /^SF-[0-9a-f]{12}(?:,|$)/.test(e.label))
     && !els.some((e) => /thumbnail created on/.test(e.label))) return 'albums'
   if ((has(els, 'New post') && (has(els, 'Select multiple button') || (has(els, 'Next') && galleryTiles(els).length)))
-    || ['Select multiple button', 'Recents', 'Next', 'Cancel', 'GALLERY', 'PHOTO', 'VIDEO'].every((text) => has(els, text))) return 'post-picker'
+    || (['Select multiple button', 'Recents', 'Next', 'Cancel'].every((text) => has(els, text))
+      && els.some((e) => e.role === 'image' && e.label === 'Photo preview thumbnail') && galleryTiles(els).length)) return 'post-picker'
   if (has(els, 'New reel') && (els.some((e) => /Album switcher/.test(e.label)) || galleryTiles(els).length)) return 'reel-picker'
   if (has(els, 'Add to story') && (els.some((e) => /Album switcher/.test(e.label)) || galleryTiles(els).length)) return 'story-picker'
   if (has(els, 'STORY') && has(els, 'REEL') && has(els, 'LIVE')) return 'camera'

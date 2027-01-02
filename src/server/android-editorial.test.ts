@@ -200,9 +200,10 @@ it.each(['Recents', 'Photos'])('recognizes the story album source sheet headed %
   expect(composerScreen([heading, 'Videos', 'All Albums'].map((label, index) => button(label, index)))).toBe('album-source')
 })
 
-it('recognizes the native post gallery opened by the explicit Create new post menu', () => {
-  expect(composerScreen(['Select multiple button', 'Recents', 'Next', 'Cancel', 'GALLERY', 'PHOTO', 'VIDEO']
-    .map((label, index) => button(label, index)))).toBe('post-picker')
+it.each(['Photo thumbnail created on January 1, 2027', 'Selected media number 1Photo thumbnail created on January 1, 2027'])('recognizes the native post gallery before and after multiple selection: %s', (tile) => {
+  const controls = ['Select multiple button', 'Recents', 'Next', 'Cancel'].map((label, index) => button(label, index))
+  expect(composerScreen([...controls, { role: 'image', label: 'Photo preview thumbnail' }, button(tile, 8)])).toBe('post-picker')
+  expect(composerScreen(controls)).toBe('unknown')
 })
 
 it('recognizes photo editing before the optional music recommendations load', () => {
