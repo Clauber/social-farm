@@ -39,3 +39,13 @@ export const draftEditorialBookmarkAction = remote('draftEditorialBookmarkAction
 export const saveWritingProfileAction = remote('saveWritingProfileAction')
 export const resetWritingProfileAction = remote('resetWritingProfileAction')
 export const deleteWritingProfileAction = remote('deleteWritingProfileAction')
+
+export const createDraftAction = remote('createDraftAction')
+export const editDraftAction = remote('editDraftAction')
+export const submitDraftAction = remote('submitDraftAction')
+export const approveDraftAction = remote('approveDraftAction')
+export const rejectDraftAction = remote('rejectDraftAction')
+export const requestDraftChangesAction = remote('requestDraftChangesAction')
+export const markDraftPostedAction = remote('markDraftPostedAction')
+export const requeueDraftAction = remote('requeueDraftAction')
+export const resolveDraftPublishedAction = remote('resolveDraftPublishedAction')

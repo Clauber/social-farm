@@ -1,0 +1,300 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { encodeArguments } from '@/lib/action-body'
+import { type Draft, type DraftActor, type DraftContent, type DraftEvent, type DraftResult, recoverDraft } from '@/lib/drafts'
+
+const dir = mkdtempSync(path.join(tmpdir(), 'ugc-drafts-'))
+vi.stubEnv('UGC_DATA_DIR', dir)
+const { MIGRATIONS, SCHEMA, getDb } = await import('@/server/db')
+const old = new DatabaseSync(path.join(dir, 'ugc.db'))
+old.exec(SCHEMA)
+old.exec('PRAGMA foreign_keys = OFF')
+for (const [index, sql] of MIGRATIONS.slice(0, 6).entries()) old.exec(`${sql}; PRAGMA user_version = ${index + 1}`)
+old.prepare('INSERT INTO personas (id, name, about, created_at) VALUES (?, ?, ?, ?)').run(41, 'previous@example.com', 'Preservar', 123)
+old.prepare('INSERT INTO creator_writing_profiles (persona_id, tone, updated_at) VALUES (?, ?, ?)').run(41, 'formal', 123)
+const previousVersion = old.prepare('PRAGMA user_version').get()?.user_version
+old.close()
+
+const store = await import('@/server/store')
+const { app } = await import('@/server/app')
+const owner: DraftActor = { role: 'owner' }
+const agent: DraftActor = { role: 'agent', id: 'vee-test' }
+const system: DraftActor = { role: 'system' }
+const photo: DraftContent = { kind: 'photo', payload: { caption: 'Legenda inicial', media: [{ id: 'image-1', type: 'image' }] } }
+const comment: DraftContent = { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post/1', body: 'Texto do modelo' } }
+const reply: DraftContent = { kind: 'reply', payload: {
+  ownPostUrl: 'https://example.com/own/1', commentAuthor: 'reader@example.com', commentText: 'Comentário visível', body: 'Resposta',
+} }
+const value = <T>(result: DraftResult<T>): T => {
+  if (!result.ok) throw new Error(result.error)
+  return result.value
+}
+let personaA: number
+let personaB: number
+let accountA: number
+let accountB: number
+let android: number
+let key = 0
+const create = (content: DraftContent = photo, actor: DraftActor = agent, personaId = personaA, accountId: number | null = accountA): Draft => value(
+  store.createDraft([personaId], { personaId, accountId, content, idempotencyKey: `draft-${++key}` }, actor),
+)
+const act = (draft: Draft, event: DraftEvent, actor: DraftActor = owner, note?: string,
+  details?: { deviceId?: number; attemptId?: string; platformUrl?: string }): Draft =>
+  value(store.applyDraftEvent([draft.personaId], draft.id, draft.revision, event, actor, note, details))
+const approve = (draft: Draft): Draft => act(act(draft, 'submit', agent), 'approve')
+const claim = (draft: Draft): Draft => act(act(draft, 'queue', system), 'claim', system, undefined, {
+  deviceId: android, attemptId: `attempt-${draft.id}-${draft.revision}`,
+})
+const update = (draft: Draft, content: DraftContent, actor: DraftActor = owner) => store.updateDraft([draft.personaId], {
+  personaId: draft.personaId, draftId: draft.id, revision: draft.revision, content,
+}, actor)
+const request = (name: string, input: unknown, headers: Record<string, string> = { 'sec-fetch-site': 'same-origin' }) =>
+  app.request('http://localhost/api/acoes/' + name, { method: 'POST', headers, body: encodeArguments([input]) })
+const command = (draft: Draft) => ({ personaId: draft.personaId, draftId: draft.id, revision: draft.revision })
+
+beforeAll(() => {
+  personaA = store.insertPersona('persona-a@example.com', '')
+  personaB = store.insertPersona('persona-b@example.com', '')
+  android = store.insertDevice({ name: 'Android de teste', system: 'android', serial: 'test-device' })
+  accountA = store.insertAccount(personaA, 'persona-a@example.com', 'instagram', android)
+  accountB = store.insertAccount(personaB, 'persona-b@example.com', 'instagram', android)
+})
+afterAll(() => {
+  getDb().close()
+  vi.unstubAllEnvs()
+  rmSync(dir, { recursive: true })
+})
+
+describe('draft persistence', () => {
+  it('migrates a database built from the six previous migrations without losing its persona or writing profile', () => {
+    expect(previousVersion).toBe(6)
+    expect(getDb().prepare('PRAGMA user_version').get()?.user_version).toBe(MIGRATIONS.length)
+    expect(store.getPersona(41)).toMatchObject({ name: 'previous@example.com', about: 'Preservar' })
+    expect(getDb().prepare('SELECT created_at FROM personas WHERE id = ?').get(41)?.created_at).toBe(123)
+    expect(store.getCreatorWritingProfile(41)).toMatchObject({ profile: { tone: 'formal' }, updatedAt: 123 })
+    expect(getDb().prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(store.listDrafts([41])).toEqual([])
+  })
+
+  it('creates idempotently by creator and key, including retries after editing', () => {
+    const input = { personaId: personaA, accountId: accountA, content: photo, idempotencyKey: 'stable-create' }
+    const draft = value(store.createDraft([personaA], input, agent))
+    expect(value(store.createDraft([personaA], input, agent))).toEqual(draft)
+    expect(store.listDraftEvents([personaA], draft.id)).toHaveLength(1)
+    const edited = value(update(draft, { ...photo, payload: { ...photo.payload, caption: 'Edição do dono' } }))
+    expect(value(store.createDraft([personaA], input, agent))).toEqual(edited)
+    expect(store.createDraft([personaA], { ...input, content: comment }, agent)).toMatchObject({ ok: false, code: 'conflict' })
+    const otherCreator = value(store.createDraft([personaA], input, { role: 'agent', id: 'second-test' }))
+    expect(otherCreator.id).not.toBe(draft.id)
+    expect(otherCreator.createdBy).toBe('agent:second-test')
+  })
+
+  it('preserves media order and schedules, and rejects mismatched or missing accounts', () => {
+    const content: DraftContent = { kind: 'carousel', payload: {
+      caption: '', media: [{ id: 'video-2', type: 'video' }, { id: 'image-1', type: 'image' }], scheduledAt: 4_000_000_000,
+    } }
+    const draft = create(content)
+    expect(store.getDraft([personaA], draft.id)).toMatchObject({ ...content, scheduledAt: 4_000_000_000 })
+    for (const accountId of [accountB, null, 99999])
+      expect(store.createDraft([personaA], { personaId: personaA, accountId, content: photo, idempotencyKey: `bad-${accountId}` }, agent))
+        .toMatchObject({ ok: false, code: 'validation' })
+    expect(create(comment, agent, personaA, null)).toMatchObject({ kind: 'comment', accountId: null })
+    const tiktok = store.insertAccount(personaA, 'tiktok@example.com')
+    expect(store.createDraft([personaA], { personaId: personaA, accountId: tiktok, content: photo, idempotencyKey: 'tiktok' }, agent))
+      .toMatchObject({ ok: false, code: 'validation' })
+    expect(() => getDb().prepare('UPDATE drafts SET account_id = ? WHERE id = ?').run(accountB, draft.id)).toThrow(/persona/)
+    expect(() => getDb().prepare('UPDATE accounts SET persona_id = ? WHERE id = ?').run(personaB, accountA)).toThrow(/persona/)
+  })
+
+  it('returns typed validation and unsupported errors without saving a draft', () => {
+    const input = { personaId: personaA, accountId: accountA, idempotencyKey: 'unsupported' }
+    const before = store.listDrafts([personaA]).length
+    expect(store.createDraft([personaA], { ...input, content: { kind: 'story', payload: { stickers: ['poll'] } } }, agent))
+      .toMatchObject({ ok: false, code: 'unsupported' })
+    expect(store.createDraft([personaA], { ...input, content: null }, agent)).toMatchObject({ ok: false, code: 'validation' })
+    expect(store.createDraft([personaA], { ...input, content: photo }, system)).toMatchObject({ ok: false, code: 'forbidden' })
+    expect(store.listDrafts([personaA])).toHaveLength(before)
+  })
+
+  it('requires an explicit persona allowlist for every draft, history and example read', () => {
+    const a = create()
+    const b = create(photo, agent, personaB, accountB)
+    expect(store.getDraft([personaA], b.id)).toBeNull()
+    expect(store.getDraft([], a.id)).toBeNull()
+    expect(store.listDrafts([])).toEqual([])
+    expect(store.listDrafts([personaA]).every(({ personaId }) => personaId === personaA)).toBe(true)
+    expect(store.listDraftEvents([personaA], b.id)).toEqual([])
+    expect(store.listVoiceExamples([])).toEqual([])
+    expect(store.createDraft([personaA], { personaId: personaB, accountId: accountB, content: photo, idempotencyKey: 'escaped' }, agent))
+      .toMatchObject({ ok: false, code: 'not_found' })
+    expect(store.updateDraft([personaA], { ...command(b), content: photo }, agent)).toMatchObject({ ok: false, code: 'not_found' })
+    expect(store.applyDraftEvent([personaA], b.id, b.revision, 'submit', agent)).toMatchObject({ ok: false, code: 'not_found' })
+  })
+
+  it('detects stale revisions, invalidates review on edit, and freezes approved content', () => {
+    const draft = create()
+    const review = act(draft, 'submit', agent)
+    expect(store.updateDraft([personaA], { ...command(draft), content: photo }, agent)).toMatchObject({ ok: false, code: 'conflict' })
+    expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'approve', owner)).toMatchObject({ ok: false, code: 'conflict' })
+    const edited = value(update(review, photo, agent))
+    expect(edited).toMatchObject({ status: 'draft', revision: review.revision + 1 })
+    expect(store.applyDraftEvent([personaA], edited.id, edited.revision, 'approve', owner)).toMatchObject({ ok: false })
+    const approved = approve(edited)
+    expect(update(approved, photo, agent)).toMatchObject({ ok: false, code: 'invalid_transition' })
+    expect(update(approved, photo, owner)).toMatchObject({ ok: false, code: 'invalid_transition' })
+    expect(store.listDraftEvents([personaA], draft.id).map(({ event }) => event)).toEqual(['create', 'submit', 'edit', 'submit', 'approve'])
+    expect(update(create(), comment)).toMatchObject({ ok: false, code: 'validation' })
+  })
+
+  it('captures owner edits only on approval and only for that persona', () => {
+    const aBefore = store.listVoiceExamples([personaA]).length
+    const bBefore = store.listVoiceExamples([personaB])
+    let draft = create(comment, agent, personaA, null)
+    draft = value(update(draft, { ...comment, payload: { ...comment.payload, body: 'Texto final do dono' } }))
+    expect(store.listVoiceExamples([personaA])).toHaveLength(aBefore)
+    draft = act(draft, 'submit', agent)
+    expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'approve', agent)).toMatchObject({ ok: false, code: 'forbidden' })
+    const approved = act(draft, 'approve')
+    expect(store.listVoiceExamples([personaA])[0]).toMatchObject({ personaId: personaA, kind: 'comment', text: 'Texto final do dono', source: 'owner_edit' })
+    expect(store.listVoiceExamples([personaB])).toEqual(bBefore)
+    expect(store.applyDraftEvent([personaA], approved.id, approved.revision, 'approve', owner)).toMatchObject({ ok: false })
+    expect(store.listVoiceExamples([personaA])).toHaveLength(aBefore + 1)
+    let mediaEdit = value(update(create(), { ...photo, payload: { ...photo.payload, caption: 'Legenda do dono' } }))
+    mediaEdit = value(update(mediaEdit, { ...photo, payload: { caption: mediaEdit.finalText, media: [{ id: 'image-2', type: 'image' }] } }, agent))
+    approve(mediaEdit)
+    expect(store.listVoiceExamples([personaA])[0]).toMatchObject({ text: 'Legenda do dono', source: 'owner_edit' })
+    const unchanged = approve(create(comment, agent, personaB, null))
+    expect(store.listVoiceExamples([personaB])[0]).toMatchObject({ personaId: personaB, text: unchanged.modelText, source: 'approved' })
+  })
+
+  it('rolls back approval and its event if example insertion fails', () => {
+    const review = act(create(), 'submit', agent)
+    const history = store.listDraftEvents([personaA], review.id)
+    getDb().exec("CREATE TEMP TRIGGER fail_example BEFORE INSERT ON voice_examples BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+    try {
+      expect(() => act(review, 'approve')).toThrow('test failure')
+      expect(store.getDraft([personaA], review.id)).toEqual(review)
+      expect(store.listDraftEvents([personaA], review.id)).toEqual(history)
+    } finally { getDb().exec('DROP TRIGGER fail_example') }
+  })
+
+  it('keeps audit events append-only and removes persona-owned data on deletion', () => {
+    const persona = store.insertPersona('temporary@example.com', '')
+    const account = store.insertAccount(persona, 'temporary@example.com', 'instagram', android)
+    const draft = approve(create(photo, agent, persona, account))
+    expect(() => getDb().prepare('UPDATE draft_events SET note = ? WHERE draft_id = ?').run('changed', draft.id)).toThrow(/imutável/)
+    expect(() => getDb().prepare('DELETE FROM draft_events WHERE draft_id = ?').run(draft.id)).toThrow(/imutável/)
+    store.deletePersona(persona)
+    expect(store.getDraft([persona], draft.id)).toBeNull()
+    expect(store.listDraftEvents([persona], draft.id)).toEqual([])
+    expect(store.listVoiceExamples([persona])).toEqual([])
+    expect(getDb().prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
+  it('filters by kind and status and puts reviews first', () => {
+    const review = act(create(comment, agent, personaA, null), 'submit', agent)
+    create()
+    expect(store.listDrafts([personaA])[0]?.status).toBe('in_review')
+    expect(store.listDrafts([personaA], { kinds: ['comment'], statuses: ['in_review'] }).map(({ id }) => id)).toContain(review.id)
+    expect(store.listDrafts([personaA], { kinds: [] })).toEqual([])
+    expect(store.listDrafts([personaA], { statuses: [] })).toEqual([])
+    expect(store.listDrafts([personaA], { kinds: ['reply'] }).every(({ kind }) => kind === 'reply')).toBe(true)
+  })
+})
+
+describe('device publication state', () => {
+  it('claims a free Android, records Share before publication and requires a permalink', () => {
+    let draft = claim(approve(create(reply)))
+    expect(draft).toMatchObject({ status: 'publishing', deviceId: android, attemptId: expect.any(String), claimedAt: expect.any(Number), shareTappedAt: null })
+    expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'published', system)).toMatchObject({ ok: false, code: 'validation' })
+    draft = act(draft, 'share', system)
+    expect(draft.shareTappedAt).toEqual(expect.any(Number))
+    draft = act(draft, 'published', system, undefined, { platformUrl: 'https://example.com/published/1' })
+    expect(draft).toMatchObject({ status: 'published', platformUrl: 'https://example.com/published/1', error: null })
+  })
+
+  it('refuses early schedules, mismatched devices and a second job on the same device', () => {
+    const scheduled = act(approve(create({ ...photo, payload: { ...photo.payload, scheduledAt: 4_000_000_000 } })), 'queue', system)
+    expect(store.applyDraftEvent([personaA], scheduled.id, scheduled.revision, 'claim', system, undefined, { deviceId: android, attemptId: 'future' }))
+      .toMatchObject({ ok: false, code: 'invalid_transition' })
+    const draft = claim(approve(create()))
+    const second = act(approve(create()), 'queue', system)
+    expect(store.applyDraftEvent([personaA], second.id, second.revision, 'claim', system, undefined, { deviceId: android, attemptId: 'busy' }))
+      .toMatchObject({ ok: false, code: 'conflict' })
+    expect(store.applyDraftEvent([personaA], second.id, second.revision, 'claim', system, undefined, { deviceId: 99999, attemptId: 'wrong-device' }))
+      .toMatchObject({ ok: false, code: 'validation' })
+    act(draft, 'fail', system, 'Interrompido antes de compartilhar.')
+  })
+
+  it.each([false, true])('recovers interrupted publication with Share marker %s and never retries automatically', (shared) => {
+    let draft = claim(approve(create()))
+    if (shared) draft = act(draft, 'share', system)
+    const recovered = value(recoverDraft(draft))
+    draft = act(draft, recovered.status === 'failed' ? 'fail' : 'needs_check', system, recovered.error)
+    expect(draft).toMatchObject({ status: shared ? 'needs_check' : 'failed', error: recovered.error })
+    expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'requeue', system)).toMatchObject({ ok: false, code: 'forbidden' })
+    if (shared) expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'claim', system)).toMatchObject({ ok: false })
+    const requeued = act(draft, 'requeue')
+    expect(requeued).toMatchObject({ status: 'queued', attemptId: null, deviceId: null, claimedAt: null, shareTappedAt: null, error: null })
+  })
+
+  it('never labels a possible Share as definitely failed and lets the owner resolve it', () => {
+    const shared = act(claim(approve(create())), 'share', system)
+    expect(store.applyDraftEvent([personaA], shared.id, shared.revision, 'fail', system, 'Falhou'))
+      .toMatchObject({ ok: false, code: 'invalid_transition' })
+    const uncertain = act(shared, 'needs_check', system, 'Resultado desconhecido.')
+    expect(store.applyDraftEvent([personaA], uncertain.id, uncertain.revision, 'resolve_published', owner))
+      .toMatchObject({ ok: false, code: 'validation' })
+    expect(act(uncertain, 'resolve_published', owner, undefined, { platformUrl: 'https://example.com/confirmed/1' }))
+      .toMatchObject({ status: 'published', platformUrl: 'https://example.com/confirmed/1', error: null })
+  })
+})
+
+describe('owner dashboard boundary', () => {
+  it('creates, edits, submits, requests changes, approves and marks a manual comment posted', async () => {
+    let response = await request('createDraftAction', { personaId: personaA, accountId: null, content: comment, idempotencyKey: 'owner-action' })
+    let draft = value(await response.json() as DraftResult<Draft>)
+    expect(draft.createdBy).toBe('owner')
+    response = await request('editDraftAction', { ...command(draft), content: { ...comment, payload: { ...comment.payload, body: 'Edição' } } })
+    draft = value(await response.json() as DraftResult<Draft>)
+    draft = value(await (await request('submitDraftAction', command(draft))).json() as DraftResult<Draft>)
+    draft = value(await (await request('requestDraftChangesAction', { ...command(draft), note: 'Ajuste' })).json() as DraftResult<Draft>)
+    expect(draft.status).toBe('draft')
+    draft = value(await (await request('submitDraftAction', command(draft))).json() as DraftResult<Draft>)
+    draft = value(await (await request('approveDraftAction', command(draft))).json() as DraftResult<Draft>)
+    draft = act(draft, 'prepare_manual', system)
+    draft = value(await (await request('markDraftPostedAction', command(draft))).json() as DraftResult<Draft>)
+    expect(draft.status).toBe('posted_by_owner')
+    const rejected = act(create(), 'submit', agent)
+    expect(await (await request('rejectDraftAction', command(rejected))).json()).toMatchObject({ ok: true, value: { status: 'rejected' } })
+  })
+
+  it('lets only the owner requeue or confirm an uncertain device publication through dashboard actions', async () => {
+    let draft = act(claim(approve(create())), 'share', system)
+    draft = act(draft, 'needs_check', system, 'Confira a publicação.')
+    expect(await (await request('resolveDraftPublishedAction', { ...command(draft), platformUrl: 'invalid' })).json())
+      .toMatchObject({ ok: false, code: 'validation' })
+    expect(await (await request('resolveDraftPublishedAction', { ...command(draft), platformUrl: 'https://example.com/owner-confirmed/1' })).json())
+      .toMatchObject({ ok: true, value: { status: 'published', error: null } })
+    const failed = act(claim(approve(create())), 'fail', system, 'Não compartilhou.')
+    expect(await (await request('requeueDraftAction', command(failed))).json())
+      .toMatchObject({ ok: true, value: { status: 'queued', attemptId: null } })
+    expect((await request('applyDraftEvent', command(failed))).status).toBe(404)
+  })
+
+  it('validates input, refuses spoofed actors and foreign origins, and serves the review queue', async () => {
+    const draft = create()
+    expect((await request('approveDraftAction', command(draft), {})).status).toBe(403)
+    expect((await request('approveDraftAction', command(draft), { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect(await (await request('submitDraftAction', { ...command(draft), actor: 'system' })).json()).toMatchObject({ ok: false, code: 'validation' })
+    expect(await (await request('submitDraftAction', { ...command(draft), revision: 0 })).json()).toMatchObject({ ok: false, code: 'validation' })
+    const response = await app.request('http://localhost/api/telas/revisao')
+    expect(response.status).toBe(200)
+    const screen = await response.json() as { drafts: Draft[] }
+    expect(screen.drafts[0]?.status).toBe('in_review')
+    expect(screen.drafts.some(({ id }) => id === draft.id)).toBe(true)
+  })
+})

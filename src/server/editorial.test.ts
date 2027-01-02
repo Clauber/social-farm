@@ -82,7 +82,7 @@ it('reads neutral profiles on a legacy database and appends both editorial migra
   }
   expect(await (await get('/api/telas/editorial')).json()).toEqual({ bookmarks: [], creators: [legacyCreator] })
   const db = getDb()
-  expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 })
+  expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 })
   expect(db.prepare('SELECT name FROM personas WHERE id = 1').get()).toEqual({ name: 'Ana' })
   expect(db.prepare("SELECT name FROM pragma_table_info('editorial_bookmarks')").all().map(({ name }) => name)).toEqual([
     'id', 'reference_url', 'caption', 'image_file', 'image_notes', 'created_at',

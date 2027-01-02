@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { dataDir, ensureDataDirs } from '@/server/paths'
 
-const SCHEMA = `
+export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -89,7 +89,7 @@ const SCHEMA = `
 `
 
 // Alterações em tabelas que já existem. A posição na lista é a versão do banco: só acrescente no fim.
-const MIGRATIONS = [
+export const MIGRATIONS = [
   'ALTER TABLE accounts ADD COLUMN marked_warm_at INTEGER',
   'ALTER TABLE warmup_sessions ADD COLUMN videos_partial INTEGER NOT NULL DEFAULT 0',
   // A restrição UNIQUE antiga valia para o @ sozinho. Mantenha os IDs de vídeos, medições e sessões.
@@ -147,6 +147,71 @@ const MIGRATIONS = [
     exclusions TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('photo', 'carousel', 'reel', 'story', 'comment', 'reply')),
+    status TEXT NOT NULL CHECK (status IN ('draft', 'in_review', 'rejected', 'approved', 'queued', 'publishing',
+      'published', 'failed', 'needs_check', 'ready_for_owner', 'posted_by_owner')),
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    model_text TEXT NOT NULL,
+    final_text TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    idempotency_key TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    creation_request TEXT NOT NULL,
+    claimed_at INTEGER,
+    attempt_id TEXT UNIQUE,
+    device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+    share_tapped_at INTEGER,
+    platform_url TEXT,
+    error TEXT,
+    scheduled_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (created_by, idempotency_key),
+    CHECK (kind = 'comment' OR account_id IS NOT NULL)
+  );
+  CREATE INDEX drafts_by_persona_status ON drafts (persona_id, status, updated_at DESC);
+  CREATE UNIQUE INDEX drafts_device_publishing ON drafts (device_id) WHERE status = 'publishing';
+  CREATE TRIGGER drafts_account_insert BEFORE INSERT ON drafts
+    WHEN NEW.account_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM accounts WHERE id = NEW.account_id AND persona_id = NEW.persona_id AND platform = 'instagram'
+    ) BEGIN SELECT RAISE(ABORT, 'A conta deve ser do Instagram e pertencer à persona.'); END;
+  CREATE TRIGGER drafts_account_update BEFORE UPDATE OF account_id, persona_id ON drafts
+    WHEN NEW.account_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM accounts WHERE id = NEW.account_id AND persona_id = NEW.persona_id AND platform = 'instagram'
+    ) BEGIN SELECT RAISE(ABORT, 'A conta deve ser do Instagram e pertencer à persona.'); END;
+  CREATE TRIGGER drafts_account_move BEFORE UPDATE OF persona_id, platform ON accounts
+    WHEN EXISTS (SELECT 1 FROM drafts WHERE account_id = OLD.id AND
+      (persona_id != NEW.persona_id OR NEW.platform != 'instagram'))
+    BEGIN SELECT RAISE(ABORT, 'A conta possui rascunhos vinculados à persona.'); END;
+  CREATE TABLE draft_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL,
+    event TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    note TEXT,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX draft_events_by_draft ON draft_events (draft_id, id);
+  CREATE TRIGGER draft_events_no_update BEFORE UPDATE ON draft_events
+    BEGIN SELECT RAISE(ABORT, 'O histórico de rascunhos é imutável.'); END;
+  CREATE TRIGGER draft_events_no_delete BEFORE DELETE ON draft_events
+    WHEN EXISTS (SELECT 1 FROM drafts WHERE id = OLD.draft_id)
+    BEGIN SELECT RAISE(ABORT, 'O histórico de rascunhos é imutável.'); END;
+  CREATE TABLE voice_examples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('photo', 'carousel', 'reel', 'story', 'comment', 'reply')),
+    text TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('manual', 'approved', 'owner_edit')),
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX voice_examples_by_persona ON voice_examples (persona_id, created_at DESC, id DESC)`,
 ]
 
 const migrate = (database: DatabaseSync): void => {

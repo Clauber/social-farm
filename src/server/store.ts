@@ -9,6 +9,12 @@ import type { TikTokProfile, TikTokVideo } from '@/server/tiktok'
 import type {
   Account, FollowerSnapshot, Persona, PersonaStatus, Photo, Video, WarmupEntry, WarmupRule, WarmupSession,
 } from '@/lib/types'
+import {
+  type Draft, type DraftActor, type DraftEvent, type DraftKind, type DraftResult, type DraftStatus,
+  type VoiceExample, draftActorName, draftFailure, draftSchedule, draftText, transition, validateDraftContent,
+} from '@/lib/drafts'
+import { success } from '@/lib/result'
+import { createDraftSchema, draftEventDetailsSchema, editDraftSchema } from '@/schemas/drafts'
 
 const ACCOUNT_COLUMNS = `
   id, persona_id AS personaId, platform, handle, nickname, bio, avatar_file AS avatarFile, followers, likes,
@@ -291,6 +297,199 @@ export const updateWarmup = (id: number, entry: WarmupEntry): boolean =>
 export const deleteWarmup = (id: number): void => {
   getDb().prepare('DELETE FROM warmup_sessions WHERE id = ?').run(id)
 }
+
+const DRAFT_COLUMNS = `id, persona_id AS personaId, account_id AS accountId, kind, status, payload,
+  model_text AS modelText, final_text AS finalText, revision, idempotency_key AS idempotencyKey,
+  created_by AS createdBy, claimed_at AS claimedAt, attempt_id AS attemptId, device_id AS deviceId,
+  share_tapped_at AS shareTappedAt, platform_url AS platformUrl, error,
+  scheduled_at AS scheduledAt, created_at AS createdAt, updated_at AS updatedAt`
+type DraftRow = Omit<Draft, 'payload'> & { payload: string }
+const toDraft = (row: DraftRow): Draft => ({ ...row, payload: JSON.parse(row.payload) }) as Draft
+const slots = (values: readonly unknown[]): string => values.map(() => '?').join(', ')
+
+export const getDraft = (personaIds: readonly number[], id: number): Draft | null => {
+  if (!personaIds.length) return null
+  const row = getDb().prepare(`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE id = ? AND persona_id IN (${slots(personaIds)})`)
+    .get(id, ...personaIds) as DraftRow | undefined
+  return row ? toDraft(row) : null
+}
+
+export const listDrafts = (
+  personaIds: readonly number[], filters: { kinds?: readonly DraftKind[]; statuses?: readonly DraftStatus[] } = {},
+): Draft[] => {
+  if (!personaIds.length || filters.kinds?.length === 0 || filters.statuses?.length === 0) return []
+  const clauses = [`persona_id IN (${slots(personaIds)})`]
+  const params: (number | string)[] = [...personaIds]
+  for (const [column, values] of [['kind', filters.kinds], ['status', filters.statuses]] as const) {
+    if (values) {
+      clauses.push(`${column} IN (${slots(values)})`)
+      params.push(...values)
+    }
+  }
+  return (getDb().prepare(`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE ${clauses.join(' AND ')}
+    ORDER BY CASE WHEN status = 'in_review' THEN 0 ELSE 1 END, updated_at DESC, id DESC`).all(...params) as DraftRow[]).map(toDraft)
+}
+
+const recordDraftEvent = (
+  draft: Draft, actor: DraftActor, event: DraftEvent, from: DraftStatus | null, note?: string,
+): void => {
+  getDb().prepare(`INSERT INTO draft_events (draft_id, actor, event, from_status, to_status, note, at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(draft.id, draftActorName(actor), event, from, draft.status, note ?? null, nowInSeconds())
+}
+
+export interface DraftHistoryEvent {
+  id: number
+  draftId: number
+  actor: string
+  event: DraftEvent
+  fromStatus: DraftStatus | null
+  toStatus: DraftStatus
+  note: string | null
+  at: number
+}
+
+export const listDraftEvents = (personaIds: readonly number[], draftId: number): DraftHistoryEvent[] => {
+  if (!personaIds.length) return []
+  return all<DraftHistoryEvent>(`SELECT e.id, e.draft_id AS draftId, e.actor, e.event, e.from_status AS fromStatus,
+    e.to_status AS toStatus, e.note, e.at FROM draft_events e JOIN drafts d ON d.id = e.draft_id
+    WHERE e.draft_id = ? AND d.persona_id IN (${slots(personaIds)}) ORDER BY e.id`, draftId, ...personaIds)
+}
+
+export const listVoiceExamples = (personaIds: readonly number[]): VoiceExample[] => {
+  if (!personaIds.length) return []
+  return all<VoiceExample>(`SELECT id, persona_id AS personaId, kind, text, source, created_at AS createdAt
+    FROM voice_examples WHERE persona_id IN (${slots(personaIds)}) ORDER BY created_at DESC, id DESC`, ...personaIds)
+}
+
+export const createDraft = (
+  personaIds: readonly number[], input: unknown, actor: DraftActor,
+): DraftResult<Draft> => {
+  const fields = createDraftSchema.safeParse(input)
+  if (!fields.success) return draftFailure('validation', 'Informe a persona, a conta, o conteúdo e a chave de criação válidos.')
+  const { personaId, accountId, idempotencyKey } = fields.data
+  if (!personaIds.includes(personaId)) return draftFailure('not_found', 'Persona não encontrada.')
+  const content = validateDraftContent(fields.data.content)
+  if (!content.ok) return content
+  const allowed = transition({ kind: content.value.kind, status: 'draft' }, 'create', actor)
+  if (!allowed.ok) return allowed
+  const createdBy = draftActorName(actor)
+  // Keep the original request so retries still match after an owner edits the draft.
+  const creationRequest = JSON.stringify({ personaId, accountId, content: content.value })
+  return inTransaction(() => {
+    const existing = getDb().prepare('SELECT id, creation_request AS request FROM drafts WHERE created_by = ? AND idempotency_key = ?')
+      .get(createdBy, idempotencyKey) as { id: number; request: string } | undefined
+    if (existing) {
+      const draft = getDraft(personaIds, existing.id)
+      if (!draft) return draftFailure('not_found', 'Rascunho não encontrado.')
+      return existing.request === creationRequest
+        ? success(draft) : draftFailure('conflict', 'Essa chave de criação já foi usada com outro conteúdo.')
+    }
+    if (!getPersona(personaId)) return draftFailure('not_found', 'Persona não encontrada.')
+    if (accountId === null && content.value.kind !== 'comment')
+      return draftFailure('validation', 'Selecione uma conta do Instagram para publicar ou responder.')
+    if (accountId !== null) {
+      const account = getAccount(accountId)
+      if (!account || account.personaId !== personaId || account.platform !== 'instagram')
+        return draftFailure('validation', 'A conta deve ser do Instagram e pertencer à persona.')
+    }
+    const now = nowInSeconds()
+    const text = draftText(content.value)
+    const id = Number(getDb().prepare(`INSERT INTO drafts (persona_id, account_id, kind, status, payload, model_text,
+      final_text, idempotency_key, created_by, creation_request, scheduled_at, created_at, updated_at)
+      VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(personaId, accountId, content.value.kind, JSON.stringify(content.value.payload), text, text, idempotencyKey,
+        createdBy, creationRequest, draftSchedule(content.value), now, now).lastInsertRowid)
+    const draft = getDraft(personaIds, id)!
+    recordDraftEvent(draft, actor, 'create', null)
+    return success(draft)
+  })
+}
+
+export const updateDraft = (
+  personaIds: readonly number[], input: unknown, actor: DraftActor,
+): DraftResult<Draft> => {
+  const fields = editDraftSchema.safeParse(input)
+  if (!fields.success) return draftFailure('validation', 'Informe o rascunho, a persona e a revisão válidos.')
+  if (!personaIds.includes(fields.data.personaId)) return draftFailure('not_found', 'Rascunho não encontrado.')
+  const content = validateDraftContent(fields.data.content)
+  if (!content.ok) return content
+  return inTransaction(() => {
+    const draft = getDraft([fields.data.personaId], fields.data.draftId)
+    if (!draft) return draftFailure('not_found', 'Rascunho não encontrado.')
+    if (draft.revision !== fields.data.revision) return draftFailure('conflict', 'O rascunho mudou. Atualize a tela e tente novamente.')
+    if (content.value.kind !== draft.kind) return draftFailure('validation', 'O tipo de rascunho não pode ser alterado.')
+    const next = transition(draft, 'edit', actor)
+    if (!next.ok) return next
+    const text = draftText(content.value)
+    getDb().prepare(`UPDATE drafts SET payload = ?, final_text = ?, model_text = ?, scheduled_at = ?,
+      status = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`)
+      .run(JSON.stringify(content.value.payload), text, actor.role === 'agent' && text !== draft.finalText ? text : draft.modelText,
+        draftSchedule(content.value), next.value.status, nowInSeconds(), draft.id, draft.revision)
+    const updated = getDraft([draft.personaId], draft.id)!
+    recordDraftEvent(updated, actor, 'edit', draft.status, fields.data.note)
+    return success(updated)
+  })
+}
+
+export const applyDraftEvent = (
+  personaIds: readonly number[], id: number, revision: number, event: DraftEvent, actor: DraftActor,
+  note?: string, details: { deviceId?: number; attemptId?: string; platformUrl?: string } = {},
+): DraftResult<Draft> => inTransaction(() => {
+  const draft = getDraft(personaIds, id)
+  if (!draft) return draftFailure('not_found', 'Rascunho não encontrado.')
+  if (draft.revision !== revision) return draftFailure('conflict', 'O rascunho mudou. Atualize a tela e tente novamente.')
+  if (event === 'create' || event === 'edit') return draftFailure('validation', 'Use a ação de criar ou editar com o conteúdo.')
+  const next = transition(draft, event, actor)
+  if (!next.ok) return next
+  const fields = draftEventDetailsSchema.safeParse(details)
+  if (!fields.success) return draftFailure('validation', 'Informe os dados válidos da tentativa de publicação.')
+  const data = fields.data
+  const metadata = {
+    claimedAt: draft.claimedAt, attemptId: draft.attemptId, deviceId: draft.deviceId,
+    shareTappedAt: draft.shareTappedAt, platformUrl: draft.platformUrl, error: draft.error,
+  }
+  if (event === 'claim') {
+    const account = draft.accountId === null ? null : getAccount(draft.accountId)
+    const device = data.deviceId === undefined ? null : getDevice(data.deviceId)
+    if (!account || !device || device.system !== 'android' || account.deviceId !== device.id || !data.attemptId)
+      return draftFailure('validation', 'Selecione o Android da conta e uma identificação para a tentativa.')
+    if (draft.scheduledAt !== null && draft.scheduledAt > nowInSeconds())
+      return draftFailure('invalid_transition', 'O horário agendado ainda não chegou.')
+    if (getDb().prepare("SELECT 1 FROM drafts WHERE device_id = ? AND status = 'publishing'").get(device.id))
+      return draftFailure('conflict', 'Esse aparelho já está publicando outro rascunho.')
+    if (getDb().prepare('SELECT 1 FROM drafts WHERE attempt_id = ?').get(data.attemptId))
+      return draftFailure('conflict', 'Essa tentativa de publicação já foi usada.')
+    Object.assign(metadata, { claimedAt: nowInSeconds(), attemptId: data.attemptId, deviceId: device.id })
+  } else if (data.deviceId !== undefined || data.attemptId !== undefined)
+    return draftFailure('validation', 'Os dados da tentativa só podem ser definidos ao iniciar a publicação.')
+  if (event === 'published' || event === 'resolve_published') {
+    if (!data.platformUrl) return draftFailure('validation', 'Informe o link da publicação.')
+    metadata.platformUrl = data.platformUrl
+    metadata.error = null
+  } else if (data.platformUrl !== undefined)
+    return draftFailure('validation', 'O link só pode ser definido ao confirmar a publicação.')
+  if (event === 'share') metadata.shareTappedAt = nowInSeconds()
+  if (event === 'fail' || event === 'needs_check') {
+    if (!note?.trim()) return draftFailure('validation', 'Informe o motivo da interrupção.')
+    metadata.error = note
+  }
+  if (event === 'requeue') Object.assign(metadata, {
+    claimedAt: null, attemptId: null, deviceId: null, shareTappedAt: null, platformUrl: null, error: null,
+  })
+  getDb().prepare(`UPDATE drafts SET status = ?, revision = revision + 1, updated_at = ?, claimed_at = ?,
+    attempt_id = ?, device_id = ?, share_tapped_at = ?, platform_url = ?, error = ? WHERE id = ? AND revision = ?`)
+    .run(next.value.status, nowInSeconds(), metadata.claimedAt, metadata.attemptId, metadata.deviceId,
+      metadata.shareTappedAt, metadata.platformUrl, metadata.error, id, revision)
+  const updated = getDraft(personaIds, id)!
+  recordDraftEvent(updated, actor, event, draft.status, note)
+  if (event === 'approve') {
+    getDb().prepare('INSERT INTO voice_examples (persona_id, kind, text, source, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(draft.personaId, draft.kind, draft.finalText,
+        draft.finalText === draft.modelText ? 'approved' : 'owner_edit', nowInSeconds())
+  }
+  return success(updated)
+})
 
 export const getWarmupRule = (): WarmupRule => {
   const rule = one<WarmupRule>('SELECT days, minutes, pause_days AS pauseDays FROM warmup_rule WHERE id = 1')

@@ -14,7 +14,7 @@ import {
   insertAccount, insertDevice, insertPersona, insertPhoto, insertWarmup, listDevices, listPhotos, renameDevice, setAccountDevice,
   setDeviceAccounts, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup, updateWarmupRule,
   deleteCreatorWritingProfile, deleteEditorialBookmark, getCreatorWritingProfile, getEditorialBookmark,
-  insertEditorialBookmark, upsertCreatorWritingProfile,
+  insertEditorialBookmark, upsertCreatorWritingProfile, applyDraftEvent, createDraft, updateDraft,
 } from '@/server/store'
 import { type UpdateStatus, checkUpdate, startUpdate } from '@/server/update'
 import { validate } from '@/server/validate'
@@ -29,6 +29,11 @@ import {
   type EditPersonaInput, type NewPersonaInput, type NewPhotosInput, editPersonaSchema, newPersonaSchema, newPhotosSchema,
 } from '@/schemas/persona'
 import { type SaveWarmupInput, type WarmupRuleInput, saveWarmupSchema, warmupRuleSchema } from '@/schemas/warmup'
+import { type Draft, type DraftEvent, type DraftResult, draftFailure } from '@/lib/drafts'
+import {
+  type CreateDraftInput, type DraftCommandInput, type EditDraftInput, type ResolveDraftInput,
+  createDraftSchema, draftCommandSchema, editDraftSchema, resolveDraftSchema,
+} from '@/schemas/drafts'
 
 const PERSONA_GONE = 'Essa persona não existe mais.'
 const PHOTO_GONE = 'Essa foto não existe mais.'
@@ -47,6 +52,39 @@ export const saveEditorialBookmarkAction = async (input: SaveEditorialBookmarkIn
     if (saved.value) await removeMedia([saved.value])
     throw error
   }
+}
+
+export const createDraftAction = async (input: CreateDraftInput): Promise<DraftResult<Draft>> => {
+  const fields = validate(createDraftSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  return createDraft([fields.value.personaId], fields.value, { role: 'owner' })
+}
+
+export const editDraftAction = async (input: EditDraftInput): Promise<DraftResult<Draft>> => {
+  const fields = validate(editDraftSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  return updateDraft([fields.value.personaId], fields.value, { role: 'owner' })
+}
+
+const ownerDraftEvent = (input: DraftCommandInput, event: DraftEvent): DraftResult<Draft> => {
+  const fields = validate(draftCommandSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  const { personaId, draftId, revision, note } = fields.value
+  return applyDraftEvent([personaId], draftId, revision, event, { role: 'owner' }, note)
+}
+
+export const submitDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'submit')
+export const approveDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'approve')
+export const rejectDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'reject')
+export const requestDraftChangesAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'request_changes')
+export const markDraftPostedAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'mark_posted')
+
+export const requeueDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'requeue')
+export const resolveDraftPublishedAction = async (input: ResolveDraftInput): Promise<DraftResult<Draft>> => {
+  const fields = validate(resolveDraftSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  const { personaId, draftId, revision, note, platformUrl } = fields.value
+  return applyDraftEvent([personaId], draftId, revision, 'resolve_published', { role: 'owner' }, note, { platformUrl })
 }
 
 export const deleteEditorialBookmarkAction = async (id: number): Promise<Result<null>> => {
