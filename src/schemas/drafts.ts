@@ -13,7 +13,6 @@ const postUrl = z.url('Informe a URL do post.').refine(
 const post = {
   caption: z.string('Informe a legenda.'),
   media: z.array(media, 'Informe os itens de mídia.'),
-  scheduledAt: z.number('Informe uma data em segundos.').int('Informe uma data em segundos inteiros.').positive('Informe uma data positiva.').optional(),
 }
 const payload = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape, { error: 'O conteúdo contém campos não suportados.' })
 const variant = <K extends string, S extends z.ZodRawShape>(kind: K, shape: S) =>
@@ -24,13 +23,13 @@ export const draftContentSchema = z.discriminatedUnion('kind', [
   variant('photo', { ...post, media: post.media.length(1, 'Uma foto precisa de exatamente uma imagem.').refine(
     (items) => items.every(({ type }) => type === 'image'), 'Uma foto precisa de uma imagem.',
   ) }),
-  variant('carousel', { ...post, media: post.media.min(2, 'Um carrossel precisa de 2 a 10 itens.').max(10, 'Um carrossel aceita até 10 itens.') }),
+  variant('carousel', { ...post, media: post.media.min(2, 'Um carrossel precisa de 2 a 10 itens.') }),
   variant('reel', { ...post, media: post.media.length(1, 'Um Reel precisa de exatamente um vídeo.').refine(
     (items) => items.every(({ type }) => type === 'video'), 'Um Reel precisa de um vídeo.',
   ) }),
   variant('story', { ...post, media: post.media.length(1, 'Um Story precisa de exatamente um item.') }),
   variant('comment', { targetPostUrl: postUrl, body: text }),
-  variant('reply', { ownPostUrl: postUrl, commentAuthor: text, commentText: text, body: text, scheduledAt: post.scheduledAt }),
+  variant('reply', { ownPostUrl: postUrl, commentAuthor: text, commentText: text, body: text }),
 ], { error: 'Escolha um tipo de rascunho válido.' })
 
 export const createDraftSchema = payload({
@@ -45,9 +44,13 @@ export const draftCommandSchema = payload({
   revision: z.number('Informe a revisão.').int('Informe uma revisão inteira.').positive('Informe uma revisão positiva.'),
   note: z.string('Informe a observação em texto.').optional(),
 })
+export const approveDraftSchema = draftCommandSchema.extend({
+  scheduledAt: z.number('Informe uma data em segundos.').int('Informe uma data em segundos inteiros.').positive('Informe uma data positiva.').nullable().optional(),
+})
 export const editDraftSchema = draftCommandSchema.extend({ content: z.unknown() })
 
 export const draftEventDetailsSchema = payload({
+  scheduledAt: approveDraftSchema.shape.scheduledAt,
   deviceId: id.optional(),
   attemptId: text.optional(),
   platformUrl: postUrl.optional(),
@@ -55,5 +58,6 @@ export const draftEventDetailsSchema = payload({
 export const resolveDraftSchema = draftCommandSchema.extend({ platformUrl: postUrl })
 export type CreateDraftInput = z.input<typeof createDraftSchema>
 export type DraftCommandInput = z.input<typeof draftCommandSchema>
+export type ApproveDraftInput = z.input<typeof approveDraftSchema>
 export type EditDraftInput = z.input<typeof editDraftSchema>
 export type ResolveDraftInput = z.input<typeof resolveDraftSchema>

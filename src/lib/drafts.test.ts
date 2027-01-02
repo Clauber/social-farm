@@ -43,7 +43,6 @@ describe('draft payloads', () => {
     post('carousel', Array(11).fill(image)),
     post('carousel', [image, { id: 'reel-1', type: 'reel' }]),
     { kind: 'story', payload: { caption: '', media: [image], stickers: [] } },
-    { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post/1', body: 'Oi', viaApi: true } },
   ])('returns a typed unsupported reason %#', (content) => {
     expect(validateDraftContent(content)).toMatchObject({ ok: false, code: 'unsupported', reason: expect.any(String) })
   })
@@ -51,47 +50,46 @@ describe('draft payloads', () => {
 
 describe('review and publishing permissions', () => {
   const next = (kind: DraftKind, status: DraftStatus, event: DraftEvent, actor: DraftActor): DraftStatus => {
-    const result = transition({ kind, status }, event, actor)
+    const result = transition({ kind, status, shareTappedAt: null }, event, actor)
     if (!result.ok) throw new Error(result.error)
     return result.value.status
   }
 
   it.each(DRAFT_KINDS)('requires review and owner approval for %s', (kind) => {
     expect(next(kind, 'draft', 'submit', agent)).toBe('in_review')
-    expect(next(kind, 'in_review', 'approve', owner)).toBe('approved')
-    expect(transition({ kind, status: 'in_review' }, 'approve', agent)).toMatchObject({ ok: false, code: 'forbidden' })
+    expect(next(kind, 'in_review', 'approve', owner)).toBe(kind === 'comment' ? 'ready_for_owner' : 'queued')
+    expect(transition({ shareTappedAt: null, kind, status: 'in_review' }, 'approve', agent)).toMatchObject({ ok: false, code: 'forbidden' })
     expect(next(kind, 'in_review', 'request_changes', owner)).toBe('draft')
     expect(next(kind, 'in_review', 'reject', owner)).toBe('rejected')
     expect(next(kind, 'in_review', 'withdraw', agent)).toBe('draft')
     expect(next(kind, 'in_review', 'edit', agent)).toBe('draft')
     expect(next(kind, 'in_review', 'edit', owner)).toBe('draft')
-    expect(transition({ kind, status: 'approved' }, 'edit', agent)).toMatchObject({ ok: false, code: 'invalid_transition' })
+    expect(transition({ shareTappedAt: null, kind, status: 'queued' }, 'edit', agent)).toMatchObject({ ok: false, code: 'invalid_transition' })
   })
 
   it.each(['photo', 'carousel', 'reel', 'story', 'reply'] as const)('publishes %s only through a claimed device job', (kind) => {
-    expect(next(kind, 'approved', 'queue', system)).toBe('queued')
+    expect(next(kind, 'in_review', 'approve', owner)).toBe('queued')
     expect(next(kind, 'queued', 'claim', system)).toBe('publishing')
     expect(next(kind, 'publishing', 'share', system)).toBe('publishing')
     expect(next(kind, 'publishing', 'published', system)).toBe('published')
     expect(next(kind, 'publishing', 'fail', system)).toBe('failed')
     expect(next(kind, 'publishing', 'needs_check', system)).toBe('needs_check')
-    expect(transition({ kind, status: 'draft' }, 'claim', system)).toMatchObject({ ok: false })
+    expect(transition({ shareTappedAt: null, kind, status: 'draft' }, 'claim', system)).toMatchObject({ ok: false })
     for (const actor of [owner, agent])
-      expect(transition({ kind, status: 'queued' }, 'claim', actor)).toMatchObject({ ok: false, code: 'forbidden' })
+      expect(transition({ shareTappedAt: null, kind, status: 'queued' }, 'claim', actor)).toMatchObject({ ok: false, code: 'forbidden' })
   })
 
   it('keeps external comments manual', () => {
-    expect(next('comment', 'approved', 'prepare_manual', system)).toBe('ready_for_owner')
+    expect(next('comment', 'in_review', 'approve', owner)).toBe('ready_for_owner')
     expect(next('comment', 'ready_for_owner', 'mark_posted', owner)).toBe('posted_by_owner')
-    expect(transition({ kind: 'comment', status: 'ready_for_owner' }, 'mark_posted', agent)).toMatchObject({ ok: false, code: 'forbidden' })
-    expect(transition({ kind: 'comment', status: 'approved' }, 'queue', system)).toMatchObject({ ok: false, code: 'unsupported' })
-    expect(transition({ kind: 'comment', status: 'approved' }, 'claim', system)).toMatchObject({ ok: false, code: 'unsupported' })
+    expect(transition({ shareTappedAt: null, kind: 'comment', status: 'ready_for_owner' }, 'mark_posted', agent)).toMatchObject({ ok: false, code: 'forbidden' })
+    expect(transition({ shareTappedAt: null, kind: 'comment', status: 'queued' }, 'claim', system)).toMatchObject({ ok: false, code: 'unsupported' })
   })
 
   it('never lets agents or the system approve, reject, request changes, resolve or requeue', () => {
     for (const kind of DRAFT_KINDS) for (const status of DRAFT_STATUSES)
-      for (const event of ['approve', 'reject', 'request_changes', 'mark_posted', 'requeue', 'resolve_published'] as const)
-        for (const actor of [agent, system]) expect(transition({ kind, status }, event, actor).ok).toBe(false)
+      for (const event of ['approve', 'withdraw_approval', 'reject', 'request_changes', 'mark_posted', 'requeue', 'resolve_published'] as const)
+        for (const actor of [agent, system]) expect(transition({ shareTappedAt: null, kind, status }, event, actor).ok).toBe(false)
   })
 
   it('requires owner resolution for failures and uncertain publication', () => {
@@ -99,26 +97,25 @@ describe('review and publishing permissions', () => {
     expect(next('reply', 'needs_check', 'requeue', owner)).toBe('queued')
     expect(next('photo', 'needs_check', 'resolve_published', owner)).toBe('published')
     expect(transition({ kind: 'photo', status: 'publishing', shareTappedAt: 100 }, 'fail', system)).toMatchObject({ ok: false })
-    expect(transition({ kind: 'photo', status: 'needs_check' }, 'claim', system)).toMatchObject({ ok: false })
+    expect(transition({ shareTappedAt: null, kind: 'photo', status: 'needs_check' }, 'claim', system)).toMatchObject({ ok: false })
   })
 
   it.each(['photo', 'carousel', 'reel', 'story', 'reply'] as const)('recovers %s conservatively using the Share marker', (kind) => {
     expect(recoverDraft({ kind, status: 'publishing', shareTappedAt: null })).toMatchObject({
-      ok: true, value: { status: 'failed', error: 'Publicação interrompida antes de compartilhar.' },
+      ok: true, value: { status: 'failed', error: 'interrupted before Share' },
     })
     expect(recoverDraft({ kind, status: 'publishing', shareTappedAt: 100 })).toMatchObject({
-      ok: true, value: { status: 'needs_check', error: expect.any(String) },
+      ok: true, value: { status: 'needs_check', error: 'interrupted after Share, check Instagram' },
     })
     expect(recoverDraft({ kind, status: 'queued', shareTappedAt: null })).toMatchObject({ ok: false })
   })
 
   it('preserves input and refuses terminal or cross-kind transitions', () => {
-    const draft = { kind: 'photo', status: 'draft' } as const
-    expect(transition(draft, 'submit', owner)).toEqual({ ok: true, value: { kind: 'photo', status: 'in_review' } })
+    const draft = { kind: 'photo', status: 'draft', shareTappedAt: null } as const
+    expect(transition(draft, 'submit', owner)).toEqual({ ok: true, value: { kind: 'photo', status: 'in_review', shareTappedAt: null } })
     expect(draft.status).toBe('draft')
     for (const status of ['published', 'posted_by_owner', 'failed', 'rejected'] as const)
-      expect(transition({ kind: 'photo', status }, 'submit', owner)).toMatchObject({ ok: false })
-    expect(transition({ kind: 'photo', status: 'approved' }, 'prepare_manual', system)).toMatchObject({ ok: false })
-    expect(transition({ kind: 'comment', status: 'publishing' }, 'published', system)).toMatchObject({ ok: false })
+      expect(transition({ shareTappedAt: null, kind: 'photo', status }, 'submit', owner)).toMatchObject({ ok: false })
+    expect(transition({ shareTappedAt: null, kind: 'comment', status: 'publishing' }, 'published', system)).toMatchObject({ ok: false })
   })
 })
