@@ -131,6 +131,76 @@ it('learns an approved edit only for the same persona and kind, preserving the b
   expect(styleScore(afterA.text, reloaded.profile, [learned]).total).toBeGreaterThan(styleScore(beforeA.text, reloaded.profile, [learned]).total)
 })
 
+it('removes withdrawn learning and keeps exactly one example through reapproval without touching manual rows', () => {
+  const manual = value(store.saveVoiceExample([a], { personaId: a, kind: 'comment', text: 'independent manual example' }))
+  let draft = value(store.createDraft([a], { personaId: a, accountId: null, idempotencyKey: 'withdraw-' + a,
+    content: { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post', body: 'model comment' } } }, agent))
+  draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', agent))
+  for (let round = 0; round < 3; round++) {
+    draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'approve', owner))
+    expect(store.listVoiceExamples([a]).filter(({ draftId }) => draftId === draft.id)).toHaveLength(1)
+    draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'withdraw_approval', owner))
+    expect(store.listVoiceExamples([a]).map(({ id }) => id)).toEqual([manual.id])
+  }
+  draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'approve', owner))
+  expect(store.listVoiceExamples([a])).toHaveLength(2)
+})
+
+it('removes the learned example when approved queued, failed or uncertain posts are rejected', () => {
+  const deviceId = store.insertDevice({ name: 'Fictional Android', system: 'android', serial: 'voice-device-' + a })
+  const accountId = store.insertAccount(a, 'voice-account-' + a, 'instagram', deviceId)
+  for (const status of ['queued', 'failed', 'needs_check'] as const) {
+    let draft = value(store.createDraft([a], { personaId: a, accountId, idempotencyKey: status + a,
+      content: { kind: 'photo', payload: { caption: 'fictional caption', media: [{ id: 'fake-image', type: 'image' }] } } }, agent))
+    draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', agent))
+    draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'approve', owner))
+    const attemptId = 'voice-attempt-' + draft.id
+    if (status !== 'queued') {
+      draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'claim', { role: 'system' }, undefined, { deviceId, attemptId }))
+      if (status === 'needs_check') draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'share', { role: 'system' }, undefined, { attemptId }))
+      draft = value(store.applyDraftEvent([a], draft.id, draft.revision, status === 'failed' ? 'fail' : 'needs_check', { role: 'system' }, 'test interruption', { attemptId }))
+    }
+    expect(store.listVoiceExamples([a]).filter(({ draftId }) => draftId === draft.id)).toHaveLength(1)
+    value(store.applyDraftEvent([a], draft.id, draft.revision, 'reject', owner, 'owner rejects this post'))
+    expect(store.listVoiceExamples([a]).filter(({ draftId }) => draftId === draft.id)).toEqual([])
+  }
+})
+
+it('uses model provenance for agent edits of owner drafts and generated owner drafts', () => {
+  for (const text of ['owner original', 'agent changed text']) {
+    let draft = value(store.createDraft([a], { personaId: a, accountId: null, idempotencyKey: text + a,
+      content: { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post', body: 'owner original' } } }, owner))
+    expect(draft).toMatchObject({ modelText: '', modelTextSource: 'manual' })
+    draft = value(store.updateDraft([a], { personaId: a, draftId: draft.id, revision: draft.revision,
+      content: { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post', body: text } } }, agent))
+    expect(draft).toMatchObject({ modelText: text, modelTextSource: 'model' })
+    draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', agent))
+    value(store.applyDraftEvent([a], draft.id, draft.revision, 'approve', owner))
+    expect(store.listVoiceExamples([a]).find(({ draftId }) => draftId === draft.id)).toMatchObject({ source: 'approved', modelText: text })
+  }
+  const input = { personaId: a, accountId: null, idempotencyKey: 'generated-owner-' + a, modelText: 'model original',
+    content: { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post', body: 'owner final text' } } }
+  let generated = value(store.createDraft([a], input, owner))
+  expect(store.createDraft([a], { ...input, modelText: 'other model text' }, owner)).toMatchObject({ ok: false, code: 'conflict' })
+  generated = value(store.applyDraftEvent([a], generated.id, generated.revision, 'submit', owner))
+  value(store.applyDraftEvent([a], generated.id, generated.revision, 'approve', owner))
+  expect(store.listVoiceExamples([a]).find(({ draftId }) => draftId === generated.id))
+    .toMatchObject({ source: 'owner_edit', modelText: 'model original', text: 'owner final text' })
+})
+
+it('rolls back withdrawal when removing its learned example fails', () => {
+  let draft = value(store.createDraft([a], { personaId: a, accountId: null, idempotencyKey: 'atomic-withdraw-' + a,
+    content: { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post', body: 'fictional comment' } } }, agent))
+  draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', agent))
+  draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'approve', owner))
+  getDb().exec("CREATE TEMP TRIGGER fail_voice_delete BEFORE DELETE ON voice_examples BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+  try {
+    expect(() => store.applyDraftEvent([a], draft.id, draft.revision, 'withdraw_approval', owner)).toThrow('test failure')
+    expect(store.getDraft([a], draft.id)).toEqual(draft)
+    expect(store.listVoiceExamples([a]).filter(({ draftId }) => draftId === draft.id)).toHaveLength(1)
+  } finally { getDb().exec('DROP TRIGGER fail_voice_delete') }
+})
+
 it('enforces exclusions and anti-copy before and after formatting with one constrained retry', async () => {
   value(store.saveVoiceExample([a], { personaId: a, kind: 'comment', text: 'a complete example sentence to avoid copying' }))
   store.upsertCreatorWritingProfile(a, { ...store.getCreatorWritingProfile(a)!.profile, exclusions: 'sale' })

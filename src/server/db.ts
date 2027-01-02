@@ -152,12 +152,13 @@ export const MIGRATIONS = [
     persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
     account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN ('photo', 'carousel', 'reel', 'story', 'comment', 'reply')),
-    status TEXT NOT NULL CHECK (status IN ('draft', 'in_review', 'rejected', 'approved', 'queued', 'publishing',
+    status TEXT NOT NULL CHECK (status IN ('draft', 'in_review', 'rejected', 'queued', 'publishing',
       'published', 'failed', 'needs_check', 'ready_for_owner', 'posted_by_owner')),
     payload TEXT NOT NULL CHECK (json_valid(payload)),
     model_text TEXT NOT NULL,
     final_text TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    approved_revision INTEGER CHECK (approved_revision > 0),
     idempotency_key TEXT NOT NULL,
     created_by TEXT NOT NULL,
     creation_request TEXT NOT NULL,
@@ -213,7 +214,12 @@ export const MIGRATIONS = [
   );
   CREATE INDEX voice_examples_by_persona ON voice_examples (persona_id, created_at DESC, id DESC)`,
   `ALTER TABLE creator_writing_profiles ADD COLUMN language TEXT NOT NULL DEFAULT 'pt' CHECK (language IN ('pt', 'en'));
+  ALTER TABLE drafts ADD COLUMN model_text_source TEXT NOT NULL DEFAULT 'manual' CHECK (model_text_source IN ('manual', 'model'));
+  UPDATE drafts SET model_text_source = 'model' WHERE model_text != '' AND
+    (created_by LIKE 'agent:%' OR EXISTS (SELECT 1 FROM draft_events e WHERE e.draft_id = drafts.id AND e.actor LIKE 'agent:%' AND e.event IN ('create', 'edit')));
   ALTER TABLE voice_examples ADD COLUMN model_text TEXT;
+  ALTER TABLE voice_examples ADD COLUMN draft_id INTEGER REFERENCES drafts(id) ON DELETE CASCADE;
+  CREATE UNIQUE INDEX voice_examples_by_draft ON voice_examples (draft_id) WHERE draft_id IS NOT NULL;
   WITH RECURSIVE lines(persona_id, rest, text, at) AS (
     SELECT persona_id, replace(examples, char(13), '') || char(10), '', updated_at / 1000
     FROM creator_writing_profiles WHERE trim(examples) != ''

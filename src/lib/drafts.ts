@@ -5,19 +5,19 @@ import { draftContentSchema } from '@/schemas/drafts'
 export const DRAFT_KINDS = ['photo', 'carousel', 'reel', 'story', 'comment', 'reply'] as const
 export type DraftKind = typeof DRAFT_KINDS[number]
 export const DRAFT_STATUSES = [
-  'draft', 'in_review', 'rejected', 'approved', 'queued', 'publishing', 'published',
+  'draft', 'in_review', 'rejected', 'queued', 'publishing', 'published',
   'failed', 'needs_check', 'ready_for_owner', 'posted_by_owner',
 ] as const
 export type DraftStatus = typeof DRAFT_STATUSES[number]
 export interface DraftMedia { id: string; type: 'image' | 'video' }
-interface PostPayload { caption: string; media: DraftMedia[]; scheduledAt?: number }
+interface PostPayload { caption: string; media: DraftMedia[] }
 export type DraftContent =
   | { kind: 'photo'; payload: PostPayload }
   | { kind: 'carousel'; payload: PostPayload }
   | { kind: 'reel'; payload: PostPayload }
   | { kind: 'story'; payload: PostPayload }
   | { kind: 'comment'; payload: { targetPostUrl: string; body: string } }
-  | { kind: 'reply'; payload: { ownPostUrl: string; commentAuthor: string; commentText: string; body: string; scheduledAt?: number } }
+  | { kind: 'reply'; payload: { ownPostUrl: string; commentAuthor: string; commentText: string; body: string } }
 
 export type Draft = DraftContent & {
   id: number
@@ -25,8 +25,10 @@ export type Draft = DraftContent & {
   accountId: number | null
   status: DraftStatus
   modelText: string
+  modelTextSource: 'manual' | 'model'
   finalText: string
   revision: number
+  approvedRevision: number | null
   idempotencyKey: string
   createdBy: string
   claimedAt: number | null
@@ -46,8 +48,8 @@ export const draftFailure = (code: DraftErrorCode, reason: string): DraftResult<
   ({ ok: false, code, reason, error: reason })
 
 export const DRAFT_EVENTS = [
-  'create', 'edit', 'submit', 'withdraw', 'approve', 'reject', 'request_changes', 'queue',
-  'claim', 'share', 'published', 'fail', 'needs_check', 'requeue', 'resolve_published', 'prepare_manual', 'mark_posted',
+  'create', 'edit', 'submit', 'withdraw', 'approve', 'reject', 'request_changes', 'withdraw_approval',
+  'claim', 'share', 'published', 'fail', 'needs_check', 'requeue', 'resolve_published', 'mark_posted',
 ] as const
 export type DraftEvent = typeof DRAFT_EVENTS[number]
 type Rule = { kinds: readonly DraftKind[]; from: DraftStatus; event: DraftEvent; roles: readonly DraftActor['role'][]; to: DraftStatus }
@@ -63,8 +65,14 @@ export const DRAFT_TRANSITIONS: readonly Rule[] = [
   { kinds: DRAFT_KINDS, from: 'in_review', event: 'withdraw', roles: editors, to: 'draft' },
   { kinds: DRAFT_KINDS, from: 'in_review', event: 'request_changes', roles: ['owner'], to: 'draft' },
   { kinds: DRAFT_KINDS, from: 'in_review', event: 'reject', roles: ['owner'], to: 'rejected' },
-  { kinds: DRAFT_KINDS, from: 'in_review', event: 'approve', roles: ['owner'], to: 'approved' },
-  { kinds: deviceKinds, from: 'approved', event: 'queue', roles: ['system'], to: 'queued' },
+  { kinds: deviceKinds, from: 'in_review', event: 'approve', roles: ['owner'], to: 'queued' },
+  { kinds: ['comment'], from: 'in_review', event: 'approve', roles: ['owner'], to: 'ready_for_owner' },
+  { kinds: deviceKinds, from: 'queued', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
+  { kinds: deviceKinds, from: 'failed', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
+  { kinds: ['comment'], from: 'ready_for_owner', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
+  { kinds: deviceKinds, from: 'queued', event: 'reject', roles: ['owner'], to: 'rejected' },
+  { kinds: deviceKinds, from: 'failed', event: 'reject', roles: ['owner'], to: 'rejected' },
+  { kinds: deviceKinds, from: 'needs_check', event: 'reject', roles: ['owner'], to: 'rejected' },
   { kinds: deviceKinds, from: 'queued', event: 'claim', roles: ['system'], to: 'publishing' },
   { kinds: deviceKinds, from: 'publishing', event: 'share', roles: ['system'], to: 'publishing' },
   { kinds: deviceKinds, from: 'publishing', event: 'published', roles: ['system'], to: 'published' },
@@ -73,14 +81,15 @@ export const DRAFT_TRANSITIONS: readonly Rule[] = [
   { kinds: deviceKinds, from: 'failed', event: 'requeue', roles: ['owner'], to: 'queued' },
   { kinds: deviceKinds, from: 'needs_check', event: 'requeue', roles: ['owner'], to: 'queued' },
   { kinds: deviceKinds, from: 'needs_check', event: 'resolve_published', roles: ['owner'], to: 'published' },
-  { kinds: ['comment'], from: 'approved', event: 'prepare_manual', roles: ['system'], to: 'ready_for_owner' },
   { kinds: ['comment'], from: 'ready_for_owner', event: 'mark_posted', roles: ['owner'], to: 'posted_by_owner' },
 ]
 
-export const transition = <T extends Pick<Draft, 'kind' | 'status'> & Partial<Pick<Draft, 'shareTappedAt'>>>(
+export const transition = <T extends Pick<Draft, 'kind' | 'status' | 'shareTappedAt'>>(
   draft: T, event: DraftEvent, actor: DraftActor,
 ): DraftResult<Omit<T, 'status'> & { status: DraftStatus }> => {
-  if (draft.kind === 'comment' && (event === 'queue' || event === 'claim'))
+  if (draft.status === 'publishing' && (event === 'withdraw_approval' || event === 'reject'))
+    return draftFailure('invalid_transition', 'O trabalho no aparelho controla o rascunho durante a publicação. Não é possível retirar a aprovação ou rejeitar agora.')
+  if (draft.kind === 'comment' && event === 'claim')
     return draftFailure('unsupported', 'Comentários em outras contas devem ser publicados manualmente pelo dono.')
   const rule = DRAFT_TRANSITIONS.find((rule) =>
     rule.kinds.includes(draft.kind) && rule.from === draft.status && rule.event === event)
@@ -99,14 +108,12 @@ export const recoverDraft = <T extends Pick<Draft, 'kind' | 'status' | 'shareTap
   const result = transition(draft, shared ? 'needs_check' : 'fail', { role: 'system' })
   if (!result.ok) return result
   return success({ ...result.value, error: shared
-    ? 'Publicação interrompida após o início do compartilhamento. Confira o Instagram antes de tentar novamente.'
-    : 'Publicação interrompida antes de compartilhar.' })
+    ? 'interrupted after Share, check Instagram'
+    : 'interrupted before Share' })
 }
 
 export const draftText = (content: DraftContent): string =>
   'body' in content.payload ? content.payload.body : content.payload.caption
-export const draftSchedule = (content: DraftContent): number | null =>
-  'scheduledAt' in content.payload ? content.payload.scheduledAt ?? null : null
 export const draftActorName = (actor: DraftActor): string => actor.role === 'agent' ? `agent:${actor.id}` : actor.role
 
 export const validateDraftContent = (input: unknown): DraftResult<DraftContent> => {
@@ -115,8 +122,6 @@ export const validateDraftContent = (input: unknown): DraftResult<DraftContent> 
     if (payload && typeof payload === 'object') {
       if (kind === 'story' && 'stickers' in payload)
         return draftFailure('unsupported', 'Figurinhas de Story não são suportadas.')
-      if (kind === 'comment' && 'viaApi' in payload && payload.viaApi === true)
-        return draftFailure('unsupported', 'Comentários em outras contas devem ser publicados manualmente pelo dono.')
       if (kind === 'carousel' && 'media' in payload && Array.isArray(payload.media)) {
         if (payload.media.length > 10) return draftFailure('unsupported', 'Carrosséis aceitam no máximo 10 itens.')
         if (payload.media.some((item: unknown) => item && typeof item === 'object' && 'type' in item && item.type === 'reel'))
@@ -130,6 +135,7 @@ export const validateDraftContent = (input: unknown): DraftResult<DraftContent> 
 }
 
 export interface VoiceExample {
+  draftId?: number | null
   modelText?: string | null
   id: number
   personaId: number

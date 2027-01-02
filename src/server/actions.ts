@@ -32,8 +32,8 @@ import {
 import { type SaveWarmupInput, type WarmupRuleInput, saveWarmupSchema, warmupRuleSchema } from '@/schemas/warmup'
 import { type Draft, type DraftEvent, type DraftResult, draftFailure } from '@/lib/drafts'
 import {
-  type CreateDraftInput, type DraftCommandInput, type EditDraftInput, type ResolveDraftInput,
-  createDraftSchema, draftCommandSchema, editDraftSchema, resolveDraftSchema,
+  type ApproveDraftInput, type CreateDraftInput, type DraftCommandInput, type EditDraftInput, type ResolveDraftInput,
+  approveDraftSchema, createDraftSchema, draftCommandSchema, editDraftSchema, resolveDraftSchema,
 } from '@/schemas/drafts'
 
 import { selectVoiceExamples } from '@/lib/voice'
@@ -93,7 +93,13 @@ const ownerDraftEvent = (input: DraftCommandInput, event: DraftEvent): DraftResu
 }
 
 export const submitDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'submit')
-export const approveDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'approve')
+export const approveDraftAction = async (input: ApproveDraftInput): Promise<DraftResult<Draft>> => {
+  const fields = validate(approveDraftSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  const { personaId, draftId, revision, note, scheduledAt } = fields.value
+  return applyDraftEvent([personaId], draftId, revision, 'approve', { role: 'owner' }, note, { scheduledAt })
+}
+export const withdrawDraftApprovalAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'withdraw_approval')
 export const rejectDraftAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'reject')
 export const requestDraftChangesAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'request_changes')
 export const markDraftPostedAction = async (input: DraftCommandInput): Promise<DraftResult<Draft>> => ownerDraftEvent(input, 'mark_posted')
