@@ -658,6 +658,9 @@ export const releaseEditorialPhone = (id: string, payload: string): void => {
 export const recordPublisherWorker = (pid: number, live: boolean): void => {
   getDb().prepare('INSERT OR REPLACE INTO publisher_workers (pid, live) VALUES (?, ?)').run(pid, Number(live))
 }
+export const removePublisherWorker = (pid: number): void => {
+  getDb().prepare('DELETE FROM publisher_workers WHERE pid = ?').run(pid)
+}
 export const listLivePublisherPids = (): number[] =>
   all<{ pid: number }>('SELECT pid FROM publisher_workers WHERE live = 1').map(({ pid }) => pid)
 

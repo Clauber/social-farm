@@ -291,22 +291,11 @@ describe('device publisher and captures', () => {
     expect(reviewScreen([personaId]).missingDevice).toEqual([orphan.id])
   })
 
-  it('shows live publishing only while a running worker advertises it', async () => {
-    emptyQueue()
+  it('shows live publishing off without a running live worker', () => {
     getDb().exec('DELETE FROM publisher_workers')
     vi.stubEnv('SOCIAL_FARM_LIVE_PUBLISH', '1')
     expect(reviewScreen([personaId]).livePublishing).toBe(false)
     store.recordPublisherWorker(deadPid(), true)
-    expect(reviewScreen([personaId]).livePublishing).toBe(false)
-    const draft = await queued()
-    const f = fake(draft)
-    const factory: InstagramDeviceFactory = async (...args) => {
-      expect(reviewScreen([personaId]).livePublishing).toBe(true)
-      return f.factory(...args)
-    }
-    expect(await publishNextDraft(factory)).toMatchObject({ ok: true, value: { id: draft.id, status: 'published' } })
-    vi.stubEnv('SOCIAL_FARM_LIVE_PUBLISH', '0')
-    expect(await publishNextDraft(f.factory)).toBeNull()
     expect(reviewScreen([personaId]).livePublishing).toBe(false)
   })
 

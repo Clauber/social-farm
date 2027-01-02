@@ -8,7 +8,7 @@ import { nowInSeconds } from '@/lib/dates'
 import { resolveDraftMedia, saveDraftMedia } from '@/server/draft-media'
 import { isAlive, withEditorialPhone } from '@/server/iphone-runner'
 import { createInstagramDevice, type DeviceDraft, type InstagramDeviceFactory } from '@/server/instagram-device'
-import { applyDraftEvent, getAccount, getDevice, getDraft, listDrafts, listLivePublisherPids, listPersonas, recordDraftDryRun, recordPublisherWorker, recoverPublishing, savePostCapture } from '@/server/store'
+import { applyDraftEvent, getAccount, getDevice, getDraft, listDrafts, listLivePublisherPids, listPersonas, recordDraftDryRun, recoverPublishing, savePostCapture } from '@/server/store'
 // @ts-expect-error Pure validation shared with the Node bridge.
 import { instagramPostUrl } from '../../scripts/instagram.mjs'
 
@@ -184,8 +184,6 @@ export const recoverAbandonedClaims = async (now = nowInSeconds()): Promise<numb
   listDrafts(allPersonaIds(), { statuses: ['publishing'] }).length ? withEditorialPhone(async () => recoverPublishing(now)) : []
 
 export const publishNextDraft = async (factory: InstagramDeviceFactory = createInstagramDevice) => {
-  // The review banner reads this record, so the worker never publishes under a switch the panel cannot see.
-  recordPublisherWorker(process.pid, livePublishingEnabled())
   if (!livePublishingEnabled()) return null
   // Oldest approval first. A draft without an Android target waits, flagged on the review page, without blocking the rest.
   const draft = listDrafts(allPersonaIds(), { statuses: ['queued'], kinds: ['photo', 'carousel', 'reel', 'story'] }).reverse()
