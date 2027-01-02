@@ -60,7 +60,8 @@ export const createInstagramDevice: InstagramDeviceFactory = async (device, asse
     })
     let answer
     try { answer = JSON.parse(result.stdout) } catch { throw Error('bridge_failed') }
-    if (!answer.ok) throw Error(typeof answer.error?.message === 'string' ? answer.error.message : 'bridge_failed')
+    if (!answer.ok) throw Error(answer.error?.code === 'type_not_verified' ? 'caption_mismatch'
+      : typeof answer.error?.message === 'string' ? answer.error.message : 'bridge_failed')
     return file ? { ...answer, file } : answer
   }
   const composer = createComposer(bridge, assertCurrent)
@@ -82,8 +83,10 @@ export const createInstagramDevice: InstagramDeviceFactory = async (device, asse
     evidence: async () => {
       const els = await createComposer(bridge, assertHeld).read()
       const control = aiLabelSwitch(els)
-      const caption = els.find((e: { role: string; label: string }) => e.role === 'text_field' && /caption/.test(e.label))
-      return { stopScreen: composerScreen(els), screenshot: (await bridge('screenshot')).file,
+      const stopScreen = composerScreen(els)
+      const caption = els.find((e: { role: string; label: string }) => e.role === 'text_field'
+        && (/caption/.test(e.label) || (stopScreen === 'story-caption' && e.label === 'Add a comment…')))
+      return { stopScreen, screenshot: (await bridge('screenshot')).file,
         ...(caption ? { captionReadback: caption.value } : {}),
         ...(control ? { aiLabel: { offered: true, checked: control.checked === true } } : {}),
       }

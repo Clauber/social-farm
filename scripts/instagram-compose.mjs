@@ -166,10 +166,7 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
     if (answer.submit_sent || value !== text) throw Error('caption_mismatch')
     if (kind === 'story') {
       if (has(await read(), 'Done')) await tap('story-caption', 'Done')
-      else {
-        await back('story-caption')
-        if (await settle() === 'story-caption') await back('story-caption')
-      }
+      else await back('story-caption')
     } else {
       const els = await read()
       if (!has(els, 'OK')) throw Error('caption_dismiss_unavailable')
@@ -180,7 +177,7 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
   const aiLabel = async (kind) => {
     const expected = kind === 'story' ? 'story-ai' : kind === 'reel' ? 'reel-caption' : 'post-caption'
     if (kind === 'story') {
-      await step('story-editor', (els) => only(els.filter((e) => e.label === '@2131965566')))
+      await step(['story-editor', 'story-caption'], (els) => only(els.filter((e) => e.label === '@2131965566')))
       await tap('story-menu', 'Label AI')
     }
     let control = aiLabelSwitch(await read())
