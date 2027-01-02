@@ -381,17 +381,24 @@ it('grounds each draft in the same reference and only the selected creator profi
       expect(url).toBe(localEndpoint)
       expect(redirect).toBe('error')
       expect(body).toMatchObject({ model: 'qwen3.5:27b', stream: false, think: false, format: 'json' })
-      expect(body.messages).toHaveLength(2)
-      expect(body.messages[0].content).toContain('Nunca copie um exemplo')
-      expect(body.messages[1]).not.toHaveProperty('images')
-      expect(JSON.parse(body.messages[1].content)).toEqual({
-        caption: bookmark.caption, imageNotes: bookmark.imageNotes,
+      expect(body.options).toEqual({ seed: 42, temperature: 0.2 })
+      expect(body.messages).toHaveLength(1)
+      expect(body.messages[0].content).toContain('never copy them verbatim')
+      expect(body.messages[0]).not.toHaveProperty('images')
+      const prompt = JSON.parse(body.messages[0].content.split('\n').at(-1))
+      const { examples: _legacy, ...profile } = index === 0 ? casual : formal
+      expect(prompt).toMatchObject({
+        persona: { id: index === 0 ? clara : dora },
+        profile, examples: [], kind: 'caption',
+        context: { brief: [bookmark.caption, index === 0 ? angle : ''].filter(Boolean).join('\n') },
+      })
+      expect(JSON.parse(prompt.context.mediaNotes)).toEqual({
+        imageNotes: bookmark.imageNotes,
         imageMeta: { width: 1, height: 1, format: 'png', orientation: 'square', aspectRatio: '1:1', bytes: png.length },
-        angle: index === 0 ? angle : '',
-        profile: index === 0 ? { ...casual, exclusions: ['oferta'] } : { ...formal, exclusions: [] },
       })
       expect(JSON.stringify(body)).not.toContain(bookmark.referenceUrl)
-      expect(JSON.stringify(body)).not.toMatch(/biografia|Clara privada|Dora privada/)
+      expect(JSON.stringify(body)).not.toMatch(/biografia/)
+      expect(JSON.stringify(body)).not.toContain(index === 0 ? 'Dora privada' : 'Clara privada')
     }
   })
 })
@@ -405,8 +412,10 @@ it('attaches saved pixels for image-only drafts and omits them when image notes 
       vi.mocked(fetch).mockResolvedValueOnce(modelReply({ draft: 'Repare no enquadramento.' }))
       expect(await act('draft', { bookmarkId: saved.value, personaId: creator })).toMatchObject({ ok: true })
       const { body } = modelRequests().at(-1)!
-      expect(body.messages[1].images).toEqual(imageNotes ? undefined : [png.toString('base64')])
-      expect(JSON.parse(body.messages[1].content)).toMatchObject({ imageNotes, profile: { tone: 'neutro' } })
+      expect(body.messages[1]?.images).toEqual(imageNotes ? undefined : [png.toString('base64')])
+      const prompt = JSON.parse(body.messages[0].content.split('\n').at(-1))
+      expect(prompt.profile.tone).toBe('neutro')
+      expect(JSON.parse(prompt.context.mediaNotes).imageNotes).toBe(imageNotes)
     } finally {
       await act('delete', saved.value)
     }

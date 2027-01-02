@@ -115,7 +115,7 @@ export const ReviewPage = (): ReactNode => {
                 {selected.platformUrl && <a href={selected.platformUrl} target="_blank" rel="noreferrer" className="block text-sm text-primary underline wrap-anywhere">Ver publicação no Instagram</a>}
                 {selected.modelTextSource === 'model' ? <details className="rounded-lg bg-muted/40 p-3 text-sm"><summary className="cursor-pointer font-medium">Saída do modelo</summary><p className="mt-2 whitespace-pre-wrap wrap-anywhere">{selected.modelText}</p></details> : <Badge variant="outline">Texto manual</Badge>}
                 <DraftPreview key={'preview:' + selected.id + ':' + selected.revision} draft={selected} handle={handle(selected)} />
-                <ReviewActions key={'actions:' + selected.id + ':' + selected.revision} draft={selected} onFeedback={(text, conflict) => setFeedback({ text, conflict })} />
+                <ReviewActions key={'actions:' + selected.id + ':' + selected.revision} draft={selected} onFeedback={(text, conflict) => { setSelectedId(selected.id); setFeedback({ text, conflict }) }} />
                 {!isManualDraft(selected) && <div className="space-y-1"><Button variant="outline" disabled>Ensaio até antes de Compartilhar</Button><p className="text-xs text-muted-foreground">O ensaio no celular estará disponível após a configuração do publicador.</p></div>}
                 <details className="border-t pt-4">
                   <summary className="cursor-pointer text-sm font-semibold">Histórico de alterações</summary>

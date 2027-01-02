@@ -17,7 +17,7 @@ const { connectPanelServer } = await import('@/test/panel-server')
 const { getDb } = await import('@/server/db')
 const { getDraft, insertAccount, insertPersona, listVoiceExamples } = await import('@/server/store')
 const { reviewScreen } = await import('@/server/screens')
-const { saveOwnerDraftMediaAction } = await import('@/server/actions')
+const { createDraftAction, saveOwnerDraftMediaAction, submitDraftAction } = await import('@/server/actions')
 afterAll(() => { getDb().close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); rmSync(dir, { recursive: true }) })
 
 it('generates, edits, creates, submits and approves through the real owner actions with before text', async () => {
@@ -85,4 +85,26 @@ it('refuses owner uploads for a missing persona or mismatched file contents', as
   expect(await saveOwnerDraftMediaAction({ personaId: 999999, file: image })).toMatchObject({ ok: false, code: 'not_found' })
   expect(await saveOwnerDraftMediaAction({ personaId, file: image })).toMatchObject({ ok: false, code: 'validation' })
   expect(await saveOwnerDraftMediaAction({ personaId, file: new File(['text'], 'fixture.txt', { type: 'text/plain' }) })).toMatchObject({ ok: false, code: 'validation' })
+})
+
+it('approves an own-post reply only for manual posting and records the owner confirmation', async () => {
+  const personaId = insertPersona('Resposta de teste', '')
+  const accountId = insertAccount(personaId, 'resposta_exemplo', 'instagram')
+  const created = await createDraftAction({ personaId, accountId, idempotencyKey: 'manual-reply', content: {
+    kind: 'reply', payload: { ownPostUrl: 'https://example.com/our-post', commentAuthor: '@jardim_exemplo', commentText: 'Como cuidar do manjericão?', body: 'Regue quando a terra ficar seca.' },
+  } })
+  if (!created.ok) throw new Error(created.error)
+  const draft = created.value
+  await submitDraftAction({ personaId, draftId: draft.id, revision: draft.revision })
+  connectPanelServer()
+  renderAt(<ReviewPage />, '/revisao', ({ request }) => loadScreen<ReviewScreen>('/revisao', request.signal))
+  await screen.findByRole('button', { name: 'Aprovar' })
+  fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }))
+  expect(screen.queryByLabelText('Agendar para (opcional)')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar aprovação' }))
+  await screen.findByRole('button', { name: 'Copiar texto' })
+  expect(getDraft([personaId], draft.id)).toMatchObject({ status: 'ready_for_owner', scheduledAt: null, claimedAt: null })
+  fireEvent.click(screen.getByRole('button', { name: 'Marcar como postado' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar postagem manual' }))
+  await waitFor(() => expect(getDraft([personaId], draft.id)).toMatchObject({ status: 'posted_by_owner', claimedAt: null, shareTappedAt: null }))
 })

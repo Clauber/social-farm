@@ -53,7 +53,7 @@ export const DRAFT_EVENTS = [
 ] as const
 export type DraftEvent = typeof DRAFT_EVENTS[number]
 type Rule = { kinds: readonly DraftKind[]; from: DraftStatus; event: DraftEvent; roles: readonly DraftActor['role'][]; to: DraftStatus }
-const deviceKinds = ['photo', 'carousel', 'reel', 'story', 'reply'] as const
+const deviceKinds = ['photo', 'carousel', 'reel', 'story'] as const
 const editors = ['owner', 'agent'] as const
 
 // Editing a review invalidates the submission. Approved content is immutable.
@@ -66,10 +66,10 @@ export const DRAFT_TRANSITIONS: readonly Rule[] = [
   { kinds: DRAFT_KINDS, from: 'in_review', event: 'request_changes', roles: ['owner'], to: 'draft' },
   { kinds: DRAFT_KINDS, from: 'in_review', event: 'reject', roles: ['owner'], to: 'rejected' },
   { kinds: deviceKinds, from: 'in_review', event: 'approve', roles: ['owner'], to: 'queued' },
-  { kinds: ['comment'], from: 'in_review', event: 'approve', roles: ['owner'], to: 'ready_for_owner' },
+  { kinds: ['comment', 'reply'], from: 'in_review', event: 'approve', roles: ['owner'], to: 'ready_for_owner' },
   { kinds: deviceKinds, from: 'queued', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
   { kinds: deviceKinds, from: 'failed', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
-  { kinds: ['comment'], from: 'ready_for_owner', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
+  { kinds: ['comment', 'reply'], from: 'ready_for_owner', event: 'withdraw_approval', roles: ['owner'], to: 'in_review' },
   { kinds: deviceKinds, from: 'queued', event: 'reject', roles: ['owner'], to: 'rejected' },
   { kinds: deviceKinds, from: 'failed', event: 'reject', roles: ['owner'], to: 'rejected' },
   { kinds: deviceKinds, from: 'needs_check', event: 'reject', roles: ['owner'], to: 'rejected' },
@@ -81,7 +81,7 @@ export const DRAFT_TRANSITIONS: readonly Rule[] = [
   { kinds: deviceKinds, from: 'failed', event: 'requeue', roles: ['owner'], to: 'queued' },
   { kinds: deviceKinds, from: 'needs_check', event: 'requeue', roles: ['owner'], to: 'queued' },
   { kinds: deviceKinds, from: 'needs_check', event: 'resolve_published', roles: ['owner'], to: 'published' },
-  { kinds: ['comment'], from: 'ready_for_owner', event: 'mark_posted', roles: ['owner'], to: 'posted_by_owner' },
+  { kinds: ['comment', 'reply'], from: 'ready_for_owner', event: 'mark_posted', roles: ['owner'], to: 'posted_by_owner' },
 ]
 
 export const transition = <T extends Pick<Draft, 'kind' | 'status' | 'shareTappedAt'>>(
@@ -89,8 +89,8 @@ export const transition = <T extends Pick<Draft, 'kind' | 'status' | 'shareTappe
 ): DraftResult<Omit<T, 'status'> & { status: DraftStatus }> => {
   if (draft.status === 'publishing' && (event === 'withdraw_approval' || event === 'reject'))
     return draftFailure('invalid_transition', 'O trabalho no aparelho controla o rascunho durante a publicação. Não é possível retirar a aprovação ou rejeitar agora.')
-  if (draft.kind === 'comment' && event === 'claim')
-    return draftFailure('unsupported', 'Comentários em outras contas devem ser publicados manualmente pelo dono.')
+  if ((draft.kind === 'comment' || draft.kind === 'reply') && event === 'claim')
+    return draftFailure('unsupported', 'Comentários e respostas devem ser publicados manualmente pelo dono.')
   const rule = DRAFT_TRANSITIONS.find((rule) =>
     rule.kinds.includes(draft.kind) && rule.from === draft.status && rule.event === event)
   if (!rule) return draftFailure('invalid_transition', 'Essa ação não é permitida no estado atual do rascunho.')

@@ -220,16 +220,21 @@ export const MIGRATIONS = [
   ALTER TABLE voice_examples ADD COLUMN model_text TEXT;
   ALTER TABLE voice_examples ADD COLUMN draft_id INTEGER REFERENCES drafts(id) ON DELETE CASCADE;
   CREATE UNIQUE INDEX voice_examples_by_draft ON voice_examples (draft_id) WHERE draft_id IS NOT NULL;
-  WITH RECURSIVE lines(persona_id, rest, text, at) AS (
-    SELECT persona_id, replace(examples, char(13), '') || char(10), '', updated_at / 1000
-    FROM creator_writing_profiles WHERE trim(examples) != ''
+  WITH RECURSIVE paragraphs(persona_id, rest, text, at) AS (
+    SELECT persona_id, replace(replace(examples, char(13, 10), char(10)), char(13), char(10)) || char(10, 10), '', updated_at / 1000
+    FROM creator_writing_profiles
     UNION ALL
     SELECT persona_id, substr(rest, instr(rest, char(10)) + 1),
-      trim(substr(rest, 1, instr(rest, char(10)) - 1)), at FROM lines WHERE rest != ''
+      CASE WHEN trim(substr(rest, 1, instr(rest, char(10)) - 1), char(9, 11, 12, 32)) = '' THEN ''
+        ELSE text || CASE WHEN text = '' THEN '' ELSE char(10) END || substr(rest, 1, instr(rest, char(10)) - 1) END,
+      at FROM paragraphs WHERE rest != ''
+  ), examples AS (
+    SELECT DISTINCT persona_id, trim(text, char(9, 10, 11, 12, 13, 32)) AS text, at FROM paragraphs
+    WHERE trim(substr(rest, 1, instr(rest, char(10)) - 1), char(9, 11, 12, 32)) = ''
   )
   INSERT INTO voice_examples (persona_id, kind, text, source, created_at)
-    SELECT DISTINCT persona_id, 'photo', text, 'manual', at FROM lines WHERE text != ''
-    AND NOT EXISTS (SELECT 1 FROM voice_examples v WHERE v.persona_id = lines.persona_id AND v.text = lines.text)`,
+    SELECT persona_id, 'photo', text, 'manual', at FROM examples WHERE text != ''
+    AND NOT EXISTS (SELECT 1 FROM voice_examples v WHERE v.persona_id = examples.persona_id AND v.text = examples.text)`,
 ]
 
 const migrate = (database: DatabaseSync): void => {

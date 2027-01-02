@@ -8,8 +8,8 @@ import {
 import type { Platform } from '@/lib/platform'
 import { inTransaction } from '@/server/db'
 import { pinDefaultIphone } from '@/server/devices'
-import { analyzeEditorialImageVisual, draftEditorialWithModel } from '@/server/editorial-vision'
-import { readEditorialImageMeta, removeMedia, saveEditorialImage, savePhoto } from '@/server/media'
+import { analyzeEditorialImageVisual } from '@/server/editorial-vision'
+import { readEditorialImage, readEditorialImageMeta, removeMedia, saveEditorialImage, savePhoto } from '@/server/media'
 import { type Result, failure, success } from '@/lib/result'
 import {
   deleteAccount, deleteDevice, deletePersona, deletePhoto, deleteWarmup, findAccountOwner, getAccount, getDevice, getPersona,
@@ -38,7 +38,6 @@ import {
   approveDraftSchema, createDraftSchema, draftCommandSchema, editDraftSchema, resolveDraftSchema,
 } from '@/schemas/drafts'
 
-import { selectVoiceExamples } from '@/lib/voice'
 import { type GenerateDraftInput, type VoiceExampleInput, generateDraftSchema, voiceExampleSchema, deleteVoiceExampleSchema } from '@/schemas/voice'
 
 export const generateDraftAction = async (input: GenerateDraftInput) => {
@@ -164,9 +163,23 @@ export const draftEditorialBookmarkAction = async (input: DraftEditorialInput): 
   }
 
   const imageMeta = await readEditorialImageMeta(bookmark.imageFile).catch(() => null)
-  return draftEditorialWithModel(bookmark, imageMeta, {
-    ...creator, profile: { ...creator.profile, examples: selectVoiceExamples(creator, { personaId, rows: listVoiceExamples([personaId]) }, 'caption').map((example) => example.text).join('\n') },
-  }, angle)
+  let images: string[] | undefined
+  if (bookmark.imageFile && !bookmark.caption.trim() && !bookmark.imageNotes.trim()) {
+    const image = await readEditorialImage(bookmark.imageFile).catch(() => null)
+    if (!image) return failure('A imagem salva não pôde ser lida para gerar um rascunho.')
+    images = [image.bytes.toString('base64')]
+  }
+  const result = await generateDraftText([personaId], personaId, {
+    kind: 'photo',
+    context: {
+      brief: [bookmark.caption, angle].filter(Boolean).join('\n') || undefined,
+      mediaNotes: JSON.stringify({ imageNotes: bookmark.imageNotes, imageMeta }),
+    },
+  }, images)
+  return result.ok ? success({
+    ...result.value, bookmarkId, personaName: creator.personaName,
+    groundedIn: analyzeEditorialBookmark(bookmark, imageMeta).cues,
+  }) : result
 }
 
 const CREATOR_GONE = 'Essa criadora não existe mais.'

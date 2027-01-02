@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { Draft, DraftContent, DraftResult } from '@/lib/drafts'
+import type { Draft, DraftContent } from '@/lib/drafts'
+import type { Result } from '@/lib/result'
 
 const dir = mkdtempSync(path.join(tmpdir(), 'ugc-agent-editorial-'))
 vi.stubEnv('UGC_DATA_DIR', dir)
@@ -11,7 +12,7 @@ const { getDb } = await import('@/server/db')
 const { app } = await import('@/server/app')
 const { resolveDraftMedia, saveDraftMedia, DRAFT_IMAGE_MAX_BYTES, DRAFT_VIDEO_MAX_BYTES } = await import('@/server/draft-media')
 const { mediaDir } = await import('@/server/paths')
-const value = <T>(result: DraftResult<T>): T => {
+const value = <T>(result: Result<T>): T => {
   if (!result.ok) throw new Error(result.error)
   return result.value
 }
@@ -91,14 +92,39 @@ describe('scoped editorial workflow', () => {
     value(store.applyDraftEvent([a], own.draft.id, own.draft.revision + 1, 'approve', { role: 'owner' }))
     value(store.applyDraftEvent([b], foreign.id, foreign.revision, 'submit', { role: 'owner' }))
     foreign = value(store.applyDraftEvent([b], foreign.id, foreign.revision + 1, 'approve', { role: 'owner' }))
-    const profile = value(await call('voice', { personaId: a })) as { examples: { personaId: number }[]; accounts: unknown[] }
-    expect(profile.examples.length).toBeGreaterThan(0)
-    expect(profile.examples.every(({ personaId }) => personaId === a)).toBe(true)
+    const before = 'The original model comment.'
+    const after = 'low key leaf'
+    let edited = value(store.createDraft([a], createInput({ content: { kind: 'comment',
+      payload: { ...comment.payload, body: before } } }), { role: 'agent', id: 'vee-test' }))
+    edited = value(store.updateDraft([a], { personaId: a, draftId: edited.id, revision: edited.revision,
+      content: { kind: 'comment', payload: { ...comment.payload, body: after } } }, { role: 'owner' }))
+    edited = value(store.applyDraftEvent([a], edited.id, edited.revision, 'submit', { role: 'owner' }))
+    value(store.applyDraftEvent([a], edited.id, edited.revision, 'approve', { role: 'owner' }))
+    for (let i = 0; i < 10; i++) value(store.saveVoiceExample([a], { personaId: a, kind: 'comment', text: 'manual-' + i }))
+    value(store.saveVoiceExample([a], { personaId: a, kind: 'caption', text: 'a caption cue' }))
+    value(store.saveVoiceExample([a], { personaId: a, kind: 'reply', text: 'a reply cue' }))
+    value(store.saveVoiceExample([b], { personaId: b, kind: 'comment', text: 'foreign comment cue' }))
+    const profile = value(await call('voice', { personaId: a })) as {
+      profile: { language: string }
+      examples: Record<'caption' | 'comment' | 'reply', { source: string; text: string; before?: string; after?: string }[]>
+      accounts: unknown[]
+    }
+    expect(profile.profile.language).toBe('pt')
+    store.upsertCreatorWritingProfile(a, { ...store.getCreatorWritingProfile(a)!.profile, language: 'en' })
+    expect(value(await call('voice', { personaId: a }))).toMatchObject({ profile: { language: 'en' }, examples: profile.examples })
+    expect(profile.examples.caption).toEqual([{ source: 'manual', text: 'a caption cue' }])
+    expect(profile.examples.reply).toEqual([{ source: 'manual', text: 'a reply cue' }])
+    expect(profile.examples.comment).toEqual([
+      { source: 'owner_edit', text: after, before, after },
+      { source: 'approved', text: 'A draft' },
+      ...[9, 8, 7, 6, 5, 4].map((i) => ({ source: 'manual', text: 'manual-' + i })),
+    ])
+    expect(JSON.stringify(profile)).not.toContain('foreign comment cue')
     expect(profile.accounts).toEqual([{ id: accountA, platform: 'instagram', handle: 'persona-a@example.com' }])
     expect(JSON.stringify(profile)).not.toMatch(/persona-b|deviceId|serial|password|token|secret|process\.env/)
   })
 
-  it('reads the approved revision and the owner schedule and refuses scheduling by the agent', async () => {
+  it('reads approved replies for manual copying and refuses schedules', async () => {
     const content: DraftContent = { kind: 'reply', payload: { ownPostUrl: 'https://example.com/own-post', commentAuthor: 'reader@example.com', commentText: 'Hello', body: 'Reply' } }
     const { draft } = await create({ content })
     const command = { personaId: a, draftId: draft.id, revision: draft.revision }
@@ -107,8 +133,10 @@ describe('scoped editorial workflow', () => {
     expect(await call('submit', { ...command, event: 'approve' })).toMatchObject({ ok: false, code: 'validation' })
     const review = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', { role: 'owner' }))
     const scheduledAt = Math.floor(Date.now() / 1000) + 3600
-    value(store.applyDraftEvent([a], draft.id, review.revision, 'approve', { role: 'owner' }, undefined, { scheduledAt }))
-    expect(value(await call('get', { personaId: a, draftId: draft.id }))).toMatchObject({ draft: { status: 'queued', approvedRevision: review.revision, scheduled_at: scheduledAt } })
+    expect(store.applyDraftEvent([a], draft.id, review.revision, 'approve', { role: 'owner' }, undefined, { scheduledAt }))
+      .toMatchObject({ ok: false, code: 'validation' })
+    value(store.applyDraftEvent([a], draft.id, review.revision, 'approve', { role: 'owner' }))
+    expect(value(await call('get', { personaId: a, draftId: draft.id }))).toMatchObject({ draft: { status: 'ready_for_owner', approvedRevision: review.revision, scheduled_at: null, payload: content.payload } })
     expect(await call('update', { ...command, revision: review.revision + 1, content })).toMatchObject({ ok: false, code: 'invalid_transition' })
   })
 
@@ -167,8 +195,8 @@ describe('editorial refusals', () => {
   })
 
   it.each(['approve', 'reject', 'requeue', 'resolve_published', 'claim', 'published', 'withdraw_approval'] as const)('the store also refuses an agent attempting %s', (event) => {
-    const draft = value(store.createDraft([a], createInput({ content: { kind: 'reply', payload: {
-      ownPostUrl: 'https://example.com/own-post', commentAuthor: 'reader@example.com', commentText: 'Hi', body: 'Reply',
+    const draft = value(store.createDraft([a], createInput({ content: { kind: 'photo', payload: {
+      caption: 'A fictional caption', media: [{ id: 'fixture-image', type: 'image' }],
     } } }), { role: 'agent', id: 'vee-test' }))
     const status = ({ approve: 'in_review', reject: 'in_review', requeue: 'failed', resolve_published: 'needs_check', claim: 'queued', published: 'publishing', withdraw_approval: 'queued' } as const)[event]
     getDb().prepare('UPDATE drafts SET status = ? WHERE id = ?').run(status, draft.id)

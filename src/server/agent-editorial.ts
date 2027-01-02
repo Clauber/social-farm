@@ -1,5 +1,6 @@
 import { type Draft, draftFailure, validateDraftContent } from '@/lib/drafts'
 import { success } from '@/lib/result'
+import { selectVoiceExamples } from '@/lib/voice'
 import { editorialInputs, editorialScopeSchema, type EditorialOperation } from '@/schemas/agent-editorial'
 import { uploadDraftMedia, validateDraftMedia } from '@/server/draft-media'
 import { applyDraftEvent, createDraft, getAccount, getCreatorWritingProfile, getDraft, getPersona, listAccounts, listDraftEvents, listDrafts, listVoiceExamples, updateDraft } from '@/server/store'
@@ -62,8 +63,13 @@ export const agentEditorial = async (operation: string, envelope: unknown) => {
     }
     case 'voice': {
       const profile = getCreatorWritingProfile(personaId)!
-      return success({ persona_id: personaId, persona_name: profile.personaName, profile: profile.profile,
-        examples: listVoiceExamples([personaId]),
+      const examples = { personaId, rows: listVoiceExamples([personaId]) }
+      return success({ persona_id: personaId, persona_name: profile.personaName, profile: { ...profile.profile, language: profile.profile.language ?? 'pt' },
+        examples: {
+          caption: selectVoiceExamples(profile, examples, 'caption'),
+          comment: selectVoiceExamples(profile, examples, 'comment'),
+          reply: selectVoiceExamples(profile, examples, 'reply'),
+        },
         accounts: listAccounts().filter((account) => account.personaId === personaId && account.platform === 'instagram')
           .map(({ id, platform, handle }) => ({ id, platform, handle })),
       })
