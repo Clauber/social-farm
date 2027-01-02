@@ -14,6 +14,7 @@ import {
   type VoiceExample, draftActorName, draftFailure, draftText, recoverDraft, transition, validateDraftContent,
 } from '@/lib/drafts'
 import { success } from '@/lib/result'
+import { validateDraftMedia } from '@/server/draft-media'
 import { createDraftSchema, draftEventDetailsSchema, editDraftSchema } from '@/schemas/drafts'
 
 const ACCOUNT_COLUMNS = `
@@ -371,6 +372,8 @@ export const createDraft = (
   if (!personaIds.includes(personaId)) return draftFailure('not_found', 'Persona não encontrada.')
   const content = validateDraftContent(fields.data.content)
   if (!content.ok) return content
+  const media = validateDraftMedia(personaId, content.value)
+  if (!media.ok) return media
   const allowed = transition({ kind: content.value.kind, status: 'draft', shareTappedAt: null }, 'create', actor)
   if (!allowed.ok) return allowed
   const createdBy = draftActorName(actor)
@@ -414,6 +417,8 @@ export const updateDraft = (
   if (!personaIds.includes(fields.data.personaId)) return draftFailure('not_found', 'Rascunho não encontrado.')
   const content = validateDraftContent(fields.data.content)
   if (!content.ok) return content
+  const media = validateDraftMedia(fields.data.personaId, content.value)
+  if (!media.ok) return media
   return inTransaction(() => {
     const draft = getDraft([fields.data.personaId], fields.data.draftId)
     if (!draft) return draftFailure('not_found', 'Rascunho não encontrado.')

@@ -1,8 +1,11 @@
 import { type Context, Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { decodeArguments } from '@/lib/action-body'
 import { readPeriod, toDays } from '@/lib/filters'
 import type { Result } from '@/lib/result'
 import * as actions from '@/server/actions'
+import { agentEditorial } from '@/server/agent-editorial'
+import { EDITORIAL_BODY_MAX_BYTES } from '@/server/draft-media'
 import { postWarmup } from '@/server/routes/aquecimentos'
 import { getPhone, getPhoneLog, getPhoneScreen, postPhone } from '@/server/routes/iphone'
 import { getMedia } from '@/server/routes/media'
@@ -24,6 +27,17 @@ export const app = new Hono()
 app.use(async ({ req }, next) => {
   if (!LOCAL_HOSTS.has(new URL(req.url).hostname)) return reject(403, 'Acesso local necessário.')
   await next()
+})
+
+app.use('/api/agent/editorial/*', async ({ req }, next) => {
+  // The Unix-socket gate strips this header from owner requests and sets it only on agent routes.
+  if (req.header('x-social-farm-agent') !== 'editorial') return reject(403, 'Acesso de agente necessário.')
+  await next()
+})
+app.post('/api/agent/editorial/:operation', bodyLimit({ maxSize: EDITORIAL_BODY_MAX_BYTES }), async ({ req }) => {
+  let input: unknown
+  try { input = await req.json() } catch { return reject(400, 'JSON inválido.') }
+  return Response.json(await agentEditorial(req.param('operation'), input))
 })
 
 app.get('/api/telas/painel', () => screen(panelScreen()))
