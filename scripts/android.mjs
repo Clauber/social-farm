@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { platforms } from '../src/lib/platform.ts'
 import { findTarget, readTree } from './android-tree.mjs'
-import { prepareWorkIme, typeWorkText, restoreWorkIme } from './android-input.mjs'
+import { inputUserFor, prepareWorkIme, typeWorkText, restoreWorkIme } from './android-input.mjs'
 import { importMedia, cleanupMedia } from './android-media.mjs'
 import { instagramPostUrl } from './instagram.mjs'
 
@@ -17,6 +17,7 @@ const run = promisify(execFile)
 const argv = process.argv.slice(2)
 const serial = argv[0] === '--serial' ? argv.splice(0, 2)[1] : undefined
 const [verb, ...args] = argv
+if (process.env.ADB_SERVER_SOCKET === '') delete process.env.ADB_SERVER_SOCKET
 
 // Uma pasta própria evita disputar o processo de fundo com outro agent-device deste Mac.
 const agentEnv = { ...process.env, AGENT_DEVICE_STATE_DIR: process.env.SOCIAL_FARM_AGENT_STATE ?? path.join(homedir(), '.social-farm/agent-device') }
@@ -145,6 +146,11 @@ const launch = async (bundle, ...options) => {
   if (restart) await adb('shell', 'am', 'force-stop', '--user', found.user, bundle)
   await adb('shell', 'am', 'start', '--user', found.user, '-n', found.component)
   await wait(1200)
+  if (options.includes('--caption-input') && found.user === '10') {
+    const inputUser = await inputUserFor(adb, found.user)
+    const apk = path.resolve(path.dirname(agentBin), '../android/ime-helper/dist/agent-device-android-ime-helper-0.22.21.apk')
+    await prepareWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, inputUser, apk)
+  }
   return {}
 }
 
@@ -201,8 +207,16 @@ const type = async (text, option) => {
   const { user } = await status()
   if (user !== '0') {
     const apk = path.resolve(path.dirname(agentBin), '../android/ime-helper/dist/agent-device-android-ime-helper-0.22.21.apk')
-    await prepareWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, user, apk)
-    await typeWorkText(adb, user, text)
+    const inputUser = await inputUserFor(adb, user)
+    await prepareWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, inputUser, apk)
+    await wait(400)
+    const focused = await look()
+    const fresh = fieldOf(focused.elements)
+    if (!fresh || fresh.label !== field.label) throw problem('no_focus', 'O campo mudou ao ativar o teclado.', { sent: false })
+    await press(findTarget(focused.elements, 'nodeId=' + fresh.nodeId), focused.scale)
+    await wait(400)
+    if (!fieldOf((await look()).elements)?.focused) throw problem('no_focus', 'O campo não está em foco.', { sent: false })
+    await typeWorkText(adb, inputUser, text)
   } else await agent('type', text)
   const value = fieldOf((await look()).elements)?.value
   if (value !== text) throw problem('type_not_verified', 'O texto digitado não confere com o campo.', { sent: true, submit_sent: false, value })
@@ -254,10 +268,13 @@ const read = async () => {
 const close = async (bundle) => {
   if (!bundle) { await agent('close'); return {} }
   if (!/^[a-zA-Z0-9_.]+$/.test(bundle)) throw problem('invalid_app', 'App inválido.')
-  const found = await findUserActivity(bundle)
+  await button('home')
+  await wait(1000)
+  const found = await findUserActivity(bundle, bundle === 'com.instagram.android' ? '10' : undefined)
   if (found) {
     await adb('shell', 'am', 'force-stop', '--user', found.user, bundle)
     await restoreWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, found.user)
+    if (found.user === '10') await restoreWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, '0')
   }
   await agent('close', bundle)
   await button('home')
@@ -270,7 +287,7 @@ const openUrl = async (url) => {
   const normalized = instagramPostUrl(url)
   if (!normalized) throw problem('invalid_url', 'Informe o URL de um post do Instagram.')
   await launch('com.instagram.android', '--work-profile')
-  const found = await findUserActivity('com.instagram.android')
+  const found = await findUserActivity('com.instagram.android', '10')
   if (found?.user !== '10') throw problem('wrong_profile', 'O Instagram deve estar no perfil de trabalho.')
   await adb('shell', 'am', 'start', '--user', found.user, '-a', 'android.intent.action.VIEW', '-d', normalized, '-p', 'com.instagram.android')
   await wait(1200)

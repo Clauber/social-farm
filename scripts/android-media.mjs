@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
 export const mediaUri = /^content:\/\/media\/external\/(?:images|video)\/media\/\d+$/
-const albumPattern = /^SocialFarm-[0-9a-f-]{36}$/
+const albumPattern = /^(?:SF-[0-9a-f]{12}|SocialFarm-[0-9a-f-]{36})$/
 const mimeTypes = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', mov: 'video/quicktime' }
 const queryRow = (output) => {
   const value = String(output)
@@ -11,7 +11,7 @@ const queryRow = (output) => {
 
 export const importMedia = async (adb, write, files, user = '10', onImport = () => {}) => {
   if (!Array.isArray(files) || !files.length || files.length > 10) throw Error('Informe entre uma e dez mídias.')
-  const album = `SocialFarm-${randomUUID()}`
+  const album = `SF-${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const items = []
   try {
     for (const [index, file] of files.entries()) {

@@ -5,7 +5,7 @@ import { afterAll, expect, it } from 'vitest'
 // @ts-expect-error The device bridge runs directly in Node.
 import { importMedia, cleanupMedia } from '../../scripts/android-media.mjs'
 // @ts-expect-error The device bridge runs directly in Node.
-import { prepareWorkIme, restoreWorkIme } from '../../scripts/android-input.mjs'
+import { inputUserFor, prepareWorkIme, restoreWorkIme } from '../../scripts/android-input.mjs'
 
 const folder = mkdtempSync(path.join(tmpdir(), 'sf-android-media-'))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
@@ -42,6 +42,14 @@ it('imports ordered exact media, scans duration metadata, verifies bytes and del
   expect(calls.filter((args) => args[2] === 'delete').map((args) => args.at(-1))).toEqual(writes)
 })
 
+it('can finish exact-URI cleanup from an earlier full-length job album manifest', async () => {
+  const album = 'SocialFarm-12345678-1234-1234-1234-123456789abc'
+  const item = { uri: 'content://media/external/images/media/7', user: '10', album, name: 'sf-1.jpg', path: `/storage/emulated/10/Pictures/${album}/sf-1.jpg` }
+  const calls: string[][] = []
+  expect(await cleanupMedia(async (...args: string[]) => { calls.push(args); return 'No result found.' }, [item])).toEqual([{ uri: item.uri, absent: true }])
+  expect(calls.filter((args) => args.includes('delete')).map((args) => args.at(-1))).toEqual([item.uri])
+})
+
 it('refuses a collection-wide cleanup or a path outside the job album', async () => {
   let called = false
   const adb = async () => { called = true }
@@ -64,7 +72,14 @@ it('activates the bundled IME for user 10 and restores the exact previous keyboa
   await prepareWorkIme(adb, folder, 'synthetic-device', '10', '/synthetic/bundled.apk')
   expect(current).toBe('com.callstack.agentdevice.imehelper/.TestInputMethodService')
   await prepareWorkIme(adb, folder, 'synthetic-device', '10', '/synthetic/bundled.apk')
+  expect(calls.filter((args) => args[1] === 'ime' && args[2] === 'set')).toHaveLength(1)
   await restoreWorkIme(adb, folder, 'synthetic-device', '10')
   expect(current).toBe(previous)
   expect(calls.filter((args) => args[1] === 'ime').every((args) => args.includes('10'))).toBe(true)
+})
+
+it('uses the active parent-user IME for a managed profile and refuses an unknown input user', async () => {
+  expect(await inputUserFor(async () => 'mCurrentUserId=0', '10')).toBe('0')
+  expect(await inputUserFor(async () => 'mCurrentUserId=10', '10')).toBe('10')
+  await expect(inputUserFor(async () => 'mCurrentUserId=11', '10')).rejects.toThrow('não foi confirmado')
 })

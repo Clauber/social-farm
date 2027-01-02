@@ -102,10 +102,23 @@ export const readTree = (nodes, { bundle, platform, scale, viewport }) => {
   const inside = new Map(own.map((n) => [n.index, []]))
   for (const node of own) for (const parent of ancestors(node)) inside.get(parent.index)?.push(node)
 
+  const comments = new Map()
+  if (platform === 'instagram' && own.some((n) => idOf(n) === 'layout_comment_thread_edittext')) {
+    for (const node of own) {
+      if (node.type !== 'android.view.ViewGroup' || !labelOf(node) || node.identifier) continue
+      const siblings = own.filter((n) => n.parentIndex === node.parentIndex)
+      const avatar = siblings.find((n) => /^Go to [a-z0-9._]+'s profile$/i.test(labelOf(n)))
+      const author = avatar && /^Go to ([a-z0-9._]+)'s profile$/i.exec(labelOf(avatar))?.[1]
+      if (!author || !siblings.some((n) => /Double tap to like comment/.test(labelOf(n)))) continue
+      const value = labelOf(node)
+      const text = value.startsWith(author + ' ') ? value.slice(author.length + 1).trim() : value
+      if (text && text !== author && !/Double tap to like comment/.test(text)) comments.set(node.index, { role: 'text', label: `${author} said: ${text}` })
+    }
+  }
   const hidden = new Set()
   const point = (value) => Math.round(value / scale)
   const elements = own.map((node) => {
-    const rule = rules[platform]?.(node)
+    const rule = comments.get(node.index) ?? rules[platform]?.(node)
     const children = inside.get(node.index).filter((n) => labelOf(n))
     let label = rule?.label ?? labelOf(node)
     let role = rule?.role ?? roleOf(node)

@@ -188,3 +188,29 @@ it('reconhece perfis, Reels e comentários do Instagram em inglês no Android', 
   expect(ig.commentField(comments, 'nina.testa')).toMatchObject({ value: 'Great tip!' })
   expect(ig.publishButton(comments)).toMatchObject({ label: 'Publicar' })
 })
+
+it('reconhece o texto de comentários nativos agrupados ao lado do avatar e das curtidas', () => {
+  const elements = read('instagram', [
+    field('Add a comment...', '', { identifier: 'com.instagram.android:id/layout_comment_thread_edittext' }),
+    { type: 'android.view.ViewGroup', index: 10 },
+    { type: 'android.widget.ImageView', label: "Go to nina.test's profile", parentIndex: 10 },
+    { type: 'android.view.ViewGroup', label: 'A synthetic visible comment.', parentIndex: 10 },
+    { type: 'android.view.ViewGroup', label: '7 likes. Double tap to like comment and press and hold to see all likes', parentIndex: 10, clickable: true },
+    { type: 'android.view.ViewGroup', index: 20 },
+    { type: 'android.widget.ImageView', label: "Go to brand.example's profile", parentIndex: 20 },
+    { type: 'android.view.ViewGroup', label: 'brand.example ', parentIndex: 20 },
+    { type: 'android.view.ViewGroup', label: '1 likes. Double tap to like comment and press and hold to see all likes', parentIndex: 20, clickable: true },
+  ])
+  expect(ig.commentRows(elements)).toEqual(['nina.test said: A synthetic visible comment.'])
+})
+
+it('preserva a legenda exata e expõe o estado do rótulo de IA no mesmo retorno da ponte', () => {
+  const value = 'Café, ação 🌈\nSegunda linha.'
+  const elements = read('instagram', [
+    field('Add a caption…', value, { focused: true }),
+    text('Add AI label', { rect: { x: 136, y: 1470, width: 234, height: 53 } }),
+    button('', { type: 'android.widget.Switch', checkable: true, checked: true, rect: { x: 900, y: 1480, width: 137, height: 84 } }),
+  ])
+  expect(elements.find((e) => e.role === 'text_field')?.value).toBe(value)
+  expect(ig.aiLabelSwitch(elements)).toMatchObject({ checked: true })
+})

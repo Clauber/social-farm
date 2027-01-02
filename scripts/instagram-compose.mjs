@@ -1,13 +1,17 @@
-import { aiLabelSwitch, matchesProfile, canReadPostTap, capturedPost } from './instagram.mjs'
+import { aiLabelSwitch, matchesProfile, canReadPostTap, capturedPost, isCapturedPostScreen } from './instagram.mjs'
 
 const only = (items) => items.length === 1 ? items[0] : undefined
 const has = (els, text) => els.some((e) => e.label === text)
 const field = (els) => only(els.filter((e) => e.role === 'text_field' && /^(?:Add a caption…|Write a caption and add hashtags…)$/.test(e.label)))
-const unsafe = /^(?:Share(?: to)?|Post|Send|Your story|Close Friends|Go Live|LIVE|Shutter|Record|Like|Follow|Save draft|Save)$/i
+const storyField = (els) => has(els, 'Cancel') && has(els, 'Add text') && has(els, '@2131965566')
+  ? only(els.filter((e) => e.role === 'text_field' && e.label === 'Add a comment…')) : undefined
+const unsafe = /^(?:Share|Post|Send|Your story|Close Friends|Go Live|LIVE|Shutter|Record|Like|Follow|Save|Create new live video)\b/i
 
 export const composerScreen = (els) => {
   if (els.some((e) => /^(?:Log in|Password|Confirm your identity|Try again later|Audience|Login required)$/.test(e.label) && e.role === 'header')) return 'blocked'
+  if (has(els, 'Create new reel') && has(els, 'Create new story') && has(els, 'Create new live video')) return 'create-menu'
   if (has(els, 'Start over?') || has(els, 'Save draft?')) return 'discard'
+  if (has(els, 'Now people can show love by leaving you a comment') && has(els, 'OK')) return 'story-comments-info'
   if (has(els, 'Sharing posts') && has(els, 'OK')) return 'sharing-info'
   if (has(els, 'Others can now download and share your reels') && has(els, 'Continue')) return 'reel-info'
   if (has(els, 'Create longer reels') && has(els, 'Enter reels gallery')) return 'reel-intro'
@@ -16,14 +20,15 @@ export const composerScreen = (els) => {
   if (has(els, 'About Reels') && has(els, 'Share') && has(els, 'Cancel')) return 'reel-share'
   if (has(els, 'AI label') && has(els, 'Add AI label')) return 'story-ai'
   if (has(els, 'Label AI') && has(els, 'Draw')) return 'story-menu'
-  if (field(els) && has(els, 'Done') && !has(els, 'New post') && !has(els, 'New reel')) return 'story-caption'
+  if (storyField(els) || (field(els) && has(els, 'Done') && !has(els, 'New post') && !has(els, 'New reel'))) return 'story-caption'
   if (has(els, 'Your story') && has(els, 'Share to') && has(els, 'Cancel')) return 'story-editor'
-  if (field(els) && has(els, 'New post') && has(els, 'Share')) return 'post-caption'
-  if (field(els) && has(els, 'New reel') && has(els, 'Next')) return 'reel-caption'
+  if (field(els) && has(els, 'New post') && (has(els, 'Share') || (field(els).focused && has(els, 'OK')))) return 'post-caption'
+  if (field(els) && has(els, 'New reel') && (has(els, 'Next') || (field(els).focused && has(els, 'OK')))) return 'reel-caption'
   if (has(els, 'Reel preview playing') && has(els, 'Next')) return 'reel-preview'
-  if (has(els, 'Browse music') && has(els, 'Next') && has(els, 'Back')) return 'post-edit'
+  if (has(els, 'Filter') && has(els, 'Text') && has(els, 'Gallery') && has(els, 'Next') && has(els, 'Back')) return 'post-edit'
+  if (has(els, 'Recents') && has(els, 'Videos') && has(els, 'All Albums')) return 'album-source'
   if (has(els, 'Select album') && has(els, 'Albums')) return 'albums'
-  if (els.some((e) => /^SocialFarm-[0-9a-f-]{36}(?:,|$)/.test(e.label))
+  if (els.some((e) => /^SF-[0-9a-f]{12}(?:,|$)/.test(e.label))
     && !els.some((e) => /thumbnail created on/.test(e.label))) return 'albums'
   if (has(els, 'New post') && (has(els, 'Select multiple button') || (has(els, 'Next') && galleryTiles(els).length))) return 'post-picker'
   if (has(els, 'New reel') && (els.some((e) => /Album switcher/.test(e.label)) || galleryTiles(els).length)) return 'reel-picker'
@@ -39,7 +44,7 @@ export const galleryTiles = (els) => els.filter((e) => e.role === 'button' && /(
 
 export const resolveComposerTap = (els, request, livePublishing = false) => {
   if (request.policy === 'capture') {
-    if (!has(els, 'Posts') && !has(els, 'Post')) throw Error('capture_signature_mismatch')
+    if (!isCapturedPostScreen(els)) throw Error('capture_signature_mismatch')
   } else if (composerScreen(els) !== request.screen) throw Error('signature_mismatch')
   const target = request.target
   const matches = els.filter((e) => e.enabled !== false && e.role === target.role && e.label === target.label
@@ -76,14 +81,17 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
     if (![].concat(expected).includes(composerScreen(els))) throw Error('signature_mismatch')
     await bridge('button', 'back')
   }
-  const safeSheets = { 'sharing-info': 'OK', 'reel-info': 'Continue', 'reel-intro': 'Enter reels gallery', 'sticker-info': 'Not now', 'preview-info': 'Got it' }
+  const safeSheets = { 'story-comments-info': 'OK', 'sharing-info': 'OK', 'reel-info': 'Continue', 'reel-intro': 'Enter reels gallery', 'sticker-info': 'Not now', 'preview-info': 'Got it' }
   const settle = async () => {
+    let previous
     for (let i = 0; i < 6; i++) {
       const els = await read()
       const screen = composerScreen(els)
       if (safeSheets[screen]) { await tap(screen, safeSheets[screen]); continue }
-      if (has(els, 'Loading…')) { await bridge('wait'); continue }
-      return screen
+      if (screen === 'unknown' || has(els, 'Loading…')) { previous = undefined; await bridge('wait'); continue }
+      if (screen === previous) return screen
+      previous = screen
+      await bridge('wait')
     }
     throw Error('screen_did_not_settle')
   }
@@ -115,6 +123,7 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
   const select = async (kind, imported) => {
     const picker = kind === 'story' ? 'story-picker' : kind === 'reel' ? 'reel-picker' : 'post-picker'
     await step(picker, (els) => only(els.filter((e) => e.label === 'Recents' || /^Album switcher,/.test(e.label))))
+    if (await settle() === 'album-source') { await tap('album-source', 'All Albums'); await settle() }
     await step('albums', (els) => only(els.filter((e) => e.label === imported.album || e.label.startsWith(imported.album + ','))))
     const count = imported.items.length
     for (let index = 0; index < count; index++) {
@@ -129,7 +138,8 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
         if (index === 0) await tap(picker, 'Select multiple button')
         const tiles = galleryTiles(await read())
         for (let n = 0; n <= index; n++) {
-          if (!tiles[count - n - 1]?.label.startsWith(`Selected media number ${n + 1}Photo thumbnail`)) throw Error('gallery_order_mismatch')
+          const type = imported.items[n].type === 'video' ? 'Video' : 'Photo'
+          if (!tiles[count - n - 1]?.label.startsWith(`Selected media number ${n + 1}${type} thumbnail`)) throw Error('gallery_order_mismatch')
         }
       }
     }
@@ -146,14 +156,24 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
   const caption = async (kind, text) => {
     const expected = kind === 'story' ? 'story-caption' : kind === 'reel' ? 'reel-caption' : 'post-caption'
     if (kind === 'story') await tap('story-editor', 'Add a caption…')
-    await step(expected, field)
-    const before = field(await read())
+    const input = kind === 'story' ? (els) => storyField(els) ?? field(els) : field
+    await step(expected, input)
+    const before = input(await read())
     if (!before?.focused || before.value) throw Error('caption_not_empty')
-    const answer = await bridge('type', text)
-    const value = field(await read())?.value
+    const answer = text ? await bridge('type', text) : { submit_sent: false }
+    const value = input(await read())?.value
     if (answer.submit_sent || value !== text) throw Error('caption_mismatch')
-    if (kind === 'story') await tap('story-caption', 'Done')
-    else await back(expected)
+    if (kind === 'story') {
+      if (has(await read(), 'Done')) await tap('story-caption', 'Done')
+      else {
+        await back('story-caption')
+        if (await settle() === 'story-caption') await back('story-caption')
+      }
+    } else {
+      const els = await read()
+      if (!has(els, 'OK')) throw Error('caption_dismiss_unavailable')
+      await tap(expected, 'OK')
+    }
     return value
   }
   const aiLabel = async (kind) => {
@@ -177,7 +197,7 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
       if (['profile', 'home'].includes(screen)) return { discarded: true }
       if (screen === 'discard') await tap(screen, 'Start over')
       else if (screen === 'reel-share') await tap(screen, 'Cancel')
-      else if (['albums', 'story-ai', 'story-menu', 'story-caption', 'post-caption', 'reel-caption', 'post-edit'].includes(screen)) await back(screen)
+      else if (['create-menu', 'album-source', 'albums', 'story-ai', 'story-menu', 'story-caption', 'post-caption', 'reel-caption', 'post-edit'].includes(screen)) await back(screen)
       else if (screen === 'reel-preview') {
         const els = await read()
         if (has(els, 'Cancel')) await tap(screen, 'Cancel')
@@ -192,10 +212,16 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
   return {
     read, step, settle, discard,
     compose: async ({ kind, handle, caption: text, imported }) => {
-      await bridge('launch', 'com.instagram.android', '--work-profile')
+      if (!['photo', 'carousel', 'reel', 'story'].includes(kind)) throw Error('unsupported_format')
+      await bridge('launch', 'com.instagram.android', '--work-profile', ...(kind === 'story' ? ['--caption-input'] : []))
       await tap(['home', 'profile'], 'Perfil')
+      await bridge('wait')
       if (!matchesProfile(await read(), handle.replace(/^@/, '').toLowerCase())) throw Error('account_mismatch')
-      await tap('profile', 'Create')
+      if (kind === 'story') await tap('profile', 'Add to story')
+      else if (kind === 'reel') {
+        await tap('profile', 'Create New')
+        await tap('create-menu', 'Create new reel')
+      } else await tap('profile', 'Create')
       await mode(kind)
       await select(kind, imported)
       const captionReadback = await caption(kind, text)
@@ -207,21 +233,43 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
       return { captionReadback, aiLabel: aiLabelState, stopScreen, screenshot: (await bridge('screenshot')).file }
     },
     share: async (kind, beforeTap) => {
+      if (!['photo', 'carousel', 'reel', 'story'].includes(kind)) throw Error('unsupported_format')
       const expected = kind === 'story' ? 'story-editor' : kind === 'reel' ? 'reel-share' : 'post-caption'
       await step(expected, (els) => only(els.filter((e) => e.label === (kind === 'story' ? 'Your story' : 'Share'))), true, beforeTap)
     },
     capture: async (url) => {
       await bridge('open-url', url)
       let els = await read()
+      if (!isCapturedPostScreen(els)) throw Error('capture_signature_mismatch')
+      let post = capturedPost(els)
+      for (let index = 0; index < 3 && !post.caption && !post.comments.length; index++) {
+        await bridge('swipe', 'up')
+        els = await read()
+        if (!isCapturedPostScreen(els)) throw Error('capture_signature_mismatch')
+        post = capturedPost(els)
+      }
       const more = only(els.filter((e) => canReadPostTap(els, e)))
       if (more) {
         els = await read()
         const fresh = only(els.filter((e) => e.nodeId === more.nodeId && e.label === more.label))
         if (!canReadPostTap(els, fresh)) throw Error('capture_signature_mismatch')
         await bridge('tap-checked', JSON.stringify({ policy: 'capture', target: fresh }))
-        els = await read()
+        for (let index = 0; index < 4; index++) {
+          await bridge('wait')
+          els = await read()
+          if (capturedPost(els).comments.length) break
+        }
+        if (has(els, 'Comments') && els.some((e) => e.role === 'text_field' && e.focused)) {
+          await bridge('button', 'back')
+          els = await read()
+        }
+        for (let index = 0; index < 4 && has(els, 'Comments') && !capturedPost(els).comments.length; index++) {
+          await bridge('swipe', 'up')
+          els = await read()
+        }
       }
-      const post = capturedPost(els)
+      const visible = capturedPost(els)
+      post = { caption: visible.caption || post.caption, comments: [...new Set([...post.comments, ...visible.comments])] }
       if (!post.caption && !post.comments.length) throw Error('post_text_unavailable')
       return { ...post, screenshot: (await bridge('screenshot')).file }
     },

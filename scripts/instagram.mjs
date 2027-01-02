@@ -179,17 +179,27 @@ export const instagramPostUrl = (value) => {
 }
 
 export const commentRows = (els) => els.filter((e) =>
-  e.role === 'text' && /\b(?:disse|comentou|said|commented)\b/i.test(label(e))).map((e) => label(e))
+  e.role === 'text' && (/\b(?:disse|comentou|said|commented)\b/i.test(label(e))
+    || /layout_comment_thread_textview_comment/.test(e.resourceId ?? ''))).map((e) => label(e))
 
-export const capturedPost = (els) => ({
-  caption: els.filter((e) => /(?:feed_comment|caption|row_feed_comment_textview)/.test(e.resourceId ?? '')
-    && !commentRows([e]).length).map((e) => label(e)).join('\n'),
-  comments: commentRows(els),
-})
+export const isCapturedPostScreen = (els) => els.some((e) => /^(?:Posts|Post)$/.test(label(e)))
+  || (els.some((e) => /row_feed_profile_header$/.test(e.resourceId ?? ''))
+    && els.some((e) => /^(?:Back|Voltar)$/.test(label(e))))
+
+export const capturedPost = (els) => {
+  const header = els.find((e) => /row_feed_profile_header$/.test(e.resourceId ?? ''))
+  const author = /^([a-z0-9._]+) posted /i.exec(header?.label ?? '')?.[1]
+  const namedCaption = author ? only(els.filter((e) => e.role === 'text' && e !== header && label(e).startsWith(author + ' '))) : undefined
+  const caption = namedCaption ? label(namedCaption).slice(author.length + 1) : els
+    .filter((e) => /(?:feed_comment|caption|row_feed_comment_textview)/.test(e.resourceId ?? '') && !commentRows([e]).length)
+    .map((e) => label(e)).join('\n')
+  return { caption, comments: commentRows(els) }
+}
 
 export const canReadPostTap = (els, hit) => !!hit && hit.enabled !== false
   && !forbidden.test(label(hit))
-  && /^(?:View all \d+ comments|View all comments|Ver todos os comentários|more|mais)$/i.test(label(hit))
+  && (/^(?:View all \d+ comments|View all comments|Ver todos os comentários|more|mais)$/i.test(label(hit))
+    || (/^(?:Comment|Comentar)$/i.test(label(hit)) && isCapturedPostScreen(els) && !commentField(els)))
   && !els.some((e) => /log in|captcha|password|verification/i.test(label(e)))
 
 export const aiLabelSwitch = (els) => {
