@@ -213,6 +213,71 @@ describe('editorial refusals', () => {
   })
 })
 
+describe('two agents granted different accounts of one persona', () => {
+  const secondAccount = store.insertAccount(a, 'persona-a-second@example.com', 'instagram')
+  const granted = { agentId: 'vee-granted', personaIds: [a], accountIds: [accountA] }
+  const other = { agentId: 'vee-other', personaIds: [a], accountIds: [secondAccount] }
+  const owner = { role: 'owner' } as const
+  const bodyOf = (body: string): DraftContent => ({ kind: 'comment', payload: { ...comment.payload, body } })
+  const approve = (draft: Draft) => {
+    const review = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', owner))
+    return value(store.applyDraftEvent([a], draft.id, review.revision, 'approve', owner))
+  }
+  const voiceText = async (providedScope: typeof scope) => JSON.stringify((value(await call('voice', { personaId: a }, providedScope)) as { examples: unknown }).examples)
+  const missing = async (operation: string, providedScope: typeof scope) =>
+    call(operation, { personaId: a, draftId: 999999, ...(operation === 'get' ? {} : { revision: 1 }), ...(operation === 'update' ? { content: comment } : {}) }, providedScope)
+
+  it("learns voice only from drafts on the caller's accounts", async () => {
+    const write = async (providedScope: typeof scope, accountId: number, body: string) => {
+      let { draft } = value(await call('create', createInput({ accountId, content: bodyOf(body + ' first') }), providedScope)) as { draft: Draft }
+      ;({ draft } = value(await call('update', { personaId: a, draftId: draft.id, revision: draft.revision, content: bodyOf(body) }, providedScope)) as { draft: Draft })
+      ;({ draft } = value(await call('submit', { personaId: a, draftId: draft.id, revision: draft.revision }, providedScope)) as { draft: Draft })
+      ;({ draft } = value(await call('withdraw', { personaId: a, draftId: draft.id, revision: draft.revision }, providedScope)) as { draft: Draft })
+      return approve(draft)
+    }
+    const grantedDraft = await write(granted, accountA, 'granted-account cue')
+    await write(other, secondAccount, 'second-account cue')
+    approve(value(store.createDraft([a], createInput({ accountId: null, content: bodyOf('accountless cue') }), owner)))
+    value(store.saveVoiceExample([a], { personaId: a, kind: 'caption', text: 'persona-wide cue' }))
+    const learned = store.listVoiceExamples([a])
+
+    for (const operation of ['update', 'submit', 'withdraw']) {
+      const input = { personaId: a, draftId: grantedDraft.id, revision: grantedDraft.revision, ...(operation === 'update' ? { content: bodyOf('crossed') } : {}) }
+      expect(await call(operation, input, other), operation).toEqual(await missing(operation, other))
+    }
+    expect(store.getDraft([a], grantedDraft.id)).toEqual(grantedDraft)
+    expect(store.listVoiceExamples([a])).toEqual(learned)
+
+    const grantedVoice = await voiceText(granted)
+    expect(grantedVoice).toContain('granted-account cue')
+    expect(grantedVoice).toContain('persona-wide cue')
+    expect(grantedVoice).not.toMatch(/second-account cue|accountless cue/)
+    const otherVoice = await voiceText(other)
+    expect(otherVoice).toContain('second-account cue')
+    expect(otherVoice).toContain('persona-wide cue')
+    expect(otherVoice).not.toMatch(/granted-account cue|accountless cue|low key leaf/)
+  })
+
+  it('keeps accountless comments from every scoped agent', async () => {
+    const loose = value(store.createDraft([a], createInput({ accountId: null, content: bodyOf('owner accountless') }), owner))
+    for (const providedScope of [granted, other]) {
+      const drafts = (value(await call('list', { personaId: a }, providedScope)) as { drafts: Draft[] }).drafts
+      expect(drafts.map(({ id }) => id)).not.toContain(loose.id)
+      expect(drafts.every(({ accountId }) => providedScope.accountIds.includes(accountId!))).toBe(true)
+      for (const operation of ['get', 'update', 'submit', 'withdraw']) {
+        const input = { personaId: a, draftId: loose.id, ...(operation === 'get' ? {} : { revision: loose.revision }), ...(operation === 'update' ? { content: bodyOf('taken over') } : {}) }
+        expect(await call(operation, input, providedScope), `${providedScope.agentId} ${operation}`).toEqual(await missing(operation, providedScope))
+      }
+      const before = store.listDrafts([a])
+      const denied = await call('create', createInput({ accountId: null }), providedScope)
+      expect(denied).toEqual(await call('create', createInput({ accountId: 999999 }), providedScope))
+      expect(denied).toMatchObject({ ok: false, code: 'not_found' })
+      expect(store.listDrafts([a])).toEqual(before)
+    }
+    expect(store.getDraft([a], loose.id)).toEqual(loose)
+  })
+})
+
 describe('persona-bound draft media', () => {
   it('shares byte validation and saving with owner uploads', async () => {
     const media = value(await saveDraftMedia(a, new Uint8Array(png), 'image/png'))
