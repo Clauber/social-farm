@@ -1,8 +1,13 @@
 import { type Context, Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { decodeArguments } from '@/lib/action-body'
 import { readPeriod, toDays } from '@/lib/filters'
 import type { Result } from '@/lib/result'
+import type { EditorialScope } from '@/schemas/agent-editorial'
 import * as actions from '@/server/actions'
+import { loadEditorialCaller } from '@/server/agent-caller'
+import { agentEditorial } from '@/server/agent-editorial'
+import { EDITORIAL_BODY_MAX_BYTES } from '@/server/draft-media'
 import { postWarmup } from '@/server/routes/aquecimentos'
 import { getPhone, getPhoneLog, getPhoneScreen, postPhone } from '@/server/routes/iphone'
 import { getMedia } from '@/server/routes/media'
@@ -27,7 +32,23 @@ app.use(async ({ req }, next) => {
   await next()
 })
 
-// Nada autentica quem chama nem quais personas pode usar, então a API de agentes fica fechada. Veja docs/android.md.
+// Só abre com a chave pública do MCP configurada. Quem chama e o escopo vêm da assinatura, nunca do corpo. Veja docs/android.md.
+const editorialCaller = loadEditorialCaller()
+app.post('/api/agent/editorial/:operation', bodyLimit({ maxSize: EDITORIAL_BODY_MAX_BYTES }), async ({ req }) => {
+  if (!editorialCaller) return reject(403, 'A API de agentes está fechada.')
+  const operation = req.param('operation')
+  const body = new Uint8Array(await req.arrayBuffer())
+  let scope: EditorialScope
+  try {
+    scope = editorialCaller(req.header('x-social-farm-caller'), operation, body)
+  } catch (error) {
+    console.warn(`Chamada de agente recusada em ${operation}: ${error instanceof Error ? error.message : 'erro'}`)
+    return reject(403, 'Chamada de agente recusada.')
+  }
+  let input: unknown
+  try { input = JSON.parse(new TextDecoder().decode(body)) } catch { return reject(400, 'JSON inválido.') }
+  return Response.json(await agentEditorial(scope, operation, input))
+})
 app.all('/api/agent/editorial/*', () => reject(403, 'A API de agentes está fechada.'))
 
 app.get('/api/telas/painel', () => screen(panelScreen()))

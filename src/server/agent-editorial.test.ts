@@ -25,7 +25,7 @@ const scope = { agentId: 'vee-test', personaIds: [a] }
 const comment: DraftContent = { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post/1', body: 'A draft' } }
 let key = 0
 const createInput = (extra = {}) => ({ personaId: a, accountId: accountA, content: comment, idempotencyKey: `key-${++key}`, ...extra })
-// Synthetic agents reach the workflow only in-process, with a scope the test trusts. No HTTP route accepts a scope.
+// Synthetic agents reach the workflow in-process, with a scope the test trusts. agent-caller.test.ts covers the signed HTTP route.
 const call = (operation: string, input: unknown, providedScope = scope): Promise<Result<unknown>> => agentEditorial(providedScope, operation, input)
 const create = async (extra = {}) => value(await call('create', createInput(extra))) as { draft: Draft }
 const png = Buffer.alloc(33)
@@ -198,7 +198,7 @@ describe('editorial refusals', () => {
     expect(store.applyDraftEvent([a], draft.id, draft.revision, event, { role: 'agent', id: 'vee-test' })).toMatchObject({ ok: false, code: 'forbidden' })
   })
 
-  it.each(['list', 'get', 'create', 'update', 'submit', 'withdraw', 'voice', 'captures', 'capture', 'upload'])('keeps the HTTP %s route closed whatever identity the body claims', async (operation) => {
+  it.each(['list', 'get', 'create', 'update', 'submit', 'withdraw', 'voice', 'captures', 'capture', 'upload'])('keeps the HTTP %s route closed without a caller key, whatever identity the body claims', async (operation) => {
     const before = store.listDrafts([a, b])
     const claimed = { agentId: 'vee-test', personaIds: [a, b] }
     for (const headers of [{ 'x-social-farm-agent': 'editorial' }, { 'sec-fetch-site': 'same-origin' }, {}] as Record<string, string>[]) {

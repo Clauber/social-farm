@@ -17,7 +17,7 @@ const ownsAccount = (personaId: number, accountId: number | null) => {
   return account?.personaId === personaId && account.platform === 'instagram'
 }
 
-/** `trustedScope` must come from an authenticated caller boundary, never from the request body. No such boundary exists yet, so no route calls this. */
+/** `trustedScope` comes from the signed caller check in `agent-caller.ts`, never from the request body. */
 export const agentEditorial = async (trustedScope: EditorialScope, operation: string, body: unknown) => {
   if (!Object.hasOwn(editorialInputs, operation)) return draftFailure('forbidden', 'Ação não permitida.')
   const scope = editorialScopeSchema.safeParse(trustedScope)
