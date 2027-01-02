@@ -96,7 +96,10 @@ it('reconhece o perfil da Clara sem o botão Mudar de conta, mas não o feed, a 
   }
 })
 
-it('confere perfil, reprodução, autor, aprovação e alerta no processo real da ponte', async () => {
+it.each([
+  { language: 'português', switchAccount: 'Mudar de conta', like: 'Curtir vídeo', field: 'campo', alert: 'Verificação de segurança', approve: false },
+  { language: 'inglês', switchAccount: 'Switch account', like: 'Like video. 7 likes', field: 'Add comment...', alert: 'Security verification', approve: true },
+])('confere perfil, reprodução, autor, aprovação e alerta na ponte em $language', async ({ switchAccount, like, field, alert, approve }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ugc-bridge-'))
   const file = (name: string): string => path.join(dir, name)
   writeFileSync(
@@ -105,7 +108,18 @@ it('confere perfil, reprodução, autor, aprovação e alerta no processo real d
 const fs=require('node:fs')
 const args=process.argv.slice(2)
 fs.appendFileSync('calls',JSON.stringify(args)+'\\n')
-console.log(JSON.stringify({ok:true,apps:[{name:'TikTok'}],elements:JSON.parse(fs.readFileSync('screen','utf8'))}))`,
+if(args[0]==='type') {
+  fs.writeFileSync('screen',JSON.stringify([
+    {role:'text_field',label:'Add comment...',value:args[1]}, {role:'button',label:'Send'},
+  ]))
+  console.log(JSON.stringify({ok:true,value:args[1]}))
+} else {
+  if(args[0]==='tap' && args[1]==='role=button label="Send"') {
+    const [field]=JSON.parse(fs.readFileSync('screen','utf8'))
+    fs.writeFileSync('screen',JSON.stringify([{role:'text',label:field.value}]))
+  }
+  console.log(JSON.stringify({ok:true,apps:[{name:'TikTok'}],elements:JSON.parse(fs.readFileSync('screen','utf8'))}))
+}`,
     { mode: 0o700 },
   )
   const child = spawn(process.execPath, ['scripts/iphone-session.mjs', dir, 'nina', '12'], {
@@ -123,14 +137,26 @@ console.log(JSON.stringify({ok:true,apps:[{name:'TikTok'}],elements:JSON.parse(f
   const screen = (...labels: string[]): void =>
     writeFileSync(
       file('screen'),
-      JSON.stringify(labels.map((label) => ({ label, role: label === 'campo' ? 'text_field' : 'button' }))),
+      JSON.stringify(labels.map((label, index) => ({
+        label, role: label === field ? 'text_field' : 'button', frame: { x: 5, y: index * 20, w: 50, h: 15 },
+      }))),
     )
   try {
-    screen('Mudar de conta', '@outra')
+    screen(switchAccount, '@outra')
     expect(await call('iniciar')).toBe(false)
-    screen('Mudar de conta', '@nina')
+    screen(switchAccount, '@nina')
     expect(await call('iniciar')).toBe(true)
-    screen('@bia', 'Curtir vídeo', 'Cômoda', 'campo')
+    if (approve) {
+      const blocked = ['Share', 'Follow', 'Save', 'Post', 'Create', 'Settings', 'Direct', 'Messages', 'Inbox', 'Send', like, 'Liked video']
+      screen(...blocked, 'Home', 'Profile', 'Friends', 'Back', 'Search')
+      for (const alvo of [...blocked, '10,8']) expect(await call('tocar', { alvo })).toBe(false)
+      for (const alvo of ['Home', 'Profile', 'Friends', 'Back', 'Search']) expect(await call('tocar', { alvo })).toBe(true)
+      screen('Add account', 'Not now', '@outra', 'Back')
+      expect(await call('tocar', { alvo: 'Not now' })).toBe(false)
+      expect(await call('tocar', { alvo: '@outra' })).toBe(false)
+      expect(await call('tocar', { alvo: 'Back' })).toBe(true)
+    }
+    screen('@bia', like, 'Cômoda', field)
     expect(await call('curtir', { autor: '@bia' })).toBe(false)
     expect(await call('assistir', { segundos: 1 })).toBe(true)
     expect(await call('assistir', { segundos: 1 })).toBe(true)
@@ -144,15 +170,27 @@ console.log(JSON.stringify({ok:true,apps:[{name:'TikTok'}],elements:JSON.parse(f
       expect(id).toBeTruthy()
       return id
     })
-    writeFileSync(file('decision-' + pending), 'skip')
-    expect(await suggestion).toBe(true)
     expect(readFileSync(file('calls'), 'utf8')).not.toContain('E as meias?')
+    writeFileSync(file('decision-' + pending), approve ? 'approve' : 'skip')
+    expect(await suggestion).toBe(true)
+    const progress = JSON.parse(readFileSync(file('progress.json'), 'utf8'))
+    expect(progress.comments[0].posted).toBe(approve)
+    const calls = readFileSync(file('calls'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    expect(calls.filter(([verb]: string[]) => verb === 'type')).toEqual(approve ? [['type', 'E as meias?']] : [])
+    const likeTap = ['tap', 'role=button label="' + like + '"', '--no-wait']
+    const sendTap = ['tap', 'role=button label="Send"', '--no-wait']
+    expect(calls.filter(([verb]: string[]) => verb === 'tap')).toEqual(approve
+      ? [...['Home', 'Profile', 'Friends', 'Back', 'Search'].map((label) => ['tap', label, '--no-wait']),
+          ['tap', 'Back', '--no-wait'], likeTap, ['tap', 'role=text_field', '--no-wait'], sendTap]
+      : [likeTap])
+    screen('@bia', like, 'Cômoda', field)
     expect(await call('proximo')).toBe(true)
     expect(await call('assistir', { segundos: 1 })).toBe(true)
     expect(JSON.parse(readFileSync(file('progress.json'), 'utf8')).videos).toHaveLength(2)
-    screen('Verificação de segurança')
+    screen(alert)
     expect(await call('ler')).toBe(false)
     expect(await call('proximo')).toBe(false)
+    expect(JSON.parse(readFileSync(file('progress.json'), 'utf8')).warning).toBe(alert)
     expect(existsSync(file('progress.json'))).toBe(true)
   } finally {
     child.stdin.end()

@@ -241,15 +241,19 @@ const intro = [
   { ...button('Continuar'), frame: { x: 8, y: 802, w: 398, h: 44 } },
 ]
 
-it.each(['ler', 'ver'])('dispensa a apresentação da Meta AI ao chamar %s sem aceitar os termos', async (tool) => {
+it.each([
+  ['ler', 'Apresentamos a Meta AI', 'Ao usar a Meta AI, você concorda com os Termos da IA. Saiba mais.', 'Continuar'],
+  ['ver', 'Apresentamos a Meta AI', 'Ao usar a Meta AI, você concorda com os Termos da IA. Saiba mais.', 'Continuar'],
+  ['ler', 'Introducing Meta AI', 'By using Meta AI, you agree to the AI Terms. Learn more.', 'Continue'],
+])('dispensa a apresentação da Meta AI em %s (%s)', async (tool, title, terms, next) => {
   const { call, screen, calls, progress, close } = bridge()
   try {
     if (tool === 'ver') {
       screen(profile)
       expect(await call('iniciar')).toBe(true)
     }
-    screen(intro)
-    expect(await call('tocar', { alvo: 'Continuar' })).toBe(false)
+    screen([intro[0]!, { ...intro[1], label: title }, { ...intro[2], label: terms }, { ...intro[3], label: next }])
+    expect(await call('tocar', { alvo: next })).toBe(false)
     expect(await call(tool)).toBe(true)
     expect(calls()).toContain('swipe 207,558,207,856 --duration 220\nread')
     expect(calls()).not.toContain('tap ')
@@ -601,3 +605,53 @@ it('interrompe a navegação quando o perfil muda ou o Instagram restringe a con
     }
   }
 })
+
+it('confirma o perfil e limita navegação e ações em um Instagram em inglês', async () => {
+  const { call, screen, calls, progress, close } = bridge()
+  const blocked = ['Like Reel', 'Unlike', 'Follow', 'Save', 'Share', 'Post', 'Create', 'Settings', 'Direct', 'Messages', 'Ask Meta AI']
+  try {
+    screen([button('Instagram Profile, nina.mae'), button('Instagram Profile, outra'), button('Add Instagram account')])
+    expect(await call('iniciar')).toBe(false)
+    expect(await call('tocar', { alvo: 'Add Instagram account' })).toBe(false)
+    expect(await call('tocar', { alvo: '@outra' })).toBe(false)
+    expect(await call('tocar', { alvo: '@nina.mae' })).toBe(true)
+    screen([
+      { ...button('Switch account'), value: 'nina.mae' }, button('Edit'), button('Share profile'),
+      button('Profile'), button('Home'), button('Search and explore'), ...blocked.map(button),
+    ])
+    expect(await call('iniciar')).toBe(true)
+    for (const alvo of ['Profile', 'Home', 'Search and explore'])
+      expect(await call('tocar', { alvo })).toBe(true)
+    for (const alvo of ['Switch account', 'Share profile', ...blocked])
+      expect(await call('tocar', { alvo })).toBe(false)
+    screen([button('Back'), { role: 'text_field', label: 'Search with Meta AI' }, button('Ask Meta AI')])
+    expect(await call('tocar', { alvo: 'Search with Meta AI' })).toBe(true)
+    expect(await call('buscar', { tema: 'storage tips' })).toBe(false)
+    screen([button('Back'), { role: 'text_field', label: 'Search with Meta AI' }, { role: 'key', label: 'Search' }])
+    expect(await call('buscar', { tema: 'storage tips' })).toBe(true)
+    expect(progress().searches).toEqual(['storage tips'])
+    expect(calls().match(/^tap .*$/gm)).toEqual([
+      'tap role=button label="Instagram Profile, nina.mae" --no-wait',
+      'tap Profile --no-wait', 'tap Home --no-wait', 'tap Search and explore --no-wait',
+      'tap Search with Meta AI --no-wait',
+    ])
+    expect(calls().match(/^type .*$/gm)).toEqual(['type storage tips --submit'])
+  } finally {
+    close()
+  }
+})
+
+it.each(['Sign in', 'Your account is restricted', 'Too many attempts', 'Confirm your identity'])(
+  'interrompe o Instagram quando aparece %s',
+  async (warning) => {
+    const { call, screen, calls, progress, close } = bridge()
+    try {
+      screen([{ role: 'text', label: warning }, button('Not now')])
+      expect(await call('tocar', { alvo: 'Not now' })).toBe(false)
+      expect(progress().warning).toBe(warning)
+      expect(calls().match(/^tap .*$/gm)).toBeNull()
+    } finally {
+      close()
+    }
+  },
+)

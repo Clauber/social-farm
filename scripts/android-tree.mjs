@@ -1,5 +1,8 @@
 // Traduz a árvore do Android para o vocabulário que a ponte já usa no iPhone: papel, rótulo, valor e pontos.
 // Os apps mudam os ids internos a cada versão. Só use aqui os ids legíveis, que se mantêm.
+import { addAccount as addInstagramAccount } from './instagram.mjs'
+import { labels as tiktok } from './tiktok.mjs'
+
 const clean = (value) => value?.replace(/[\u200e\u200f\u2066-\u2069]/g, '').trim() ?? ''
 const idOf = (node) => node.identifier?.split(':id/').at(-1) ?? ''
 const handleText = /^@[\w.]+$/
@@ -43,15 +46,16 @@ const instagramRule = (node) => {
 
 const tiktokRule = (node) => {
   const label = labelOf(node)
-  if (/^like video\b/i.test(label) || /^curtir vídeo\b/i.test(label))
-    return { role: 'button', label: node.selected ? 'Vídeo curtido' : label.replace(/^like video/i, 'Curtir vídeo'), whole: true }
-  if (/^read or add comments/i.test(label)) return { label: label.replace(/^read or add comments/i, 'Leia ou adicione comentários') }
+  if (tiktok.liked.test(label) || (tiktok.like.test(label) && node.selected))
+    return { role: 'button', label: 'Vídeo curtido', whole: true }
+  if (tiktok.like.test(label)) return { role: 'button', label: label.replace(/^like video/i, 'Curtir vídeo'), whole: true }
+  if (tiktok.comments.test(label)) return { label: label.replace(/^read or add comments/i, 'Leia ou adicione comentários') }
 }
 
 const rules = { tiktok: tiktokRule, instagram: instagramRule }
 
 const instagramScreen = (elements) => {
-  if (!elements.some((e) => /^(?:adicionar conta(?: do instagram)?|add (?:instagram )?account)$/i.test(e.label))) return elements
+  if (!elements.some((e) => addInstagramAccount.test(e.label))) return elements
   // Na lista de contas, cada linha vira o mesmo rótulo do iPhone. A ponte só aceita a linha da conta certa.
   return elements.map((e) => {
     if (!e.clickable || instagramTitle.test(e.id)) return e
@@ -62,11 +66,11 @@ const instagramScreen = (elements) => {
 
 const tiktokScreen = (elements) => {
   const authors = elements.filter((e) => e.id === 'title' && e.label)
-  const video = elements.some((e) => /^(?:curtir vídeo|vídeo curtido)/i.test(e.label))
+  const video = elements.some((e) => tiktok.like.test(e.label) || tiktok.liked.test(e.label))
   // Com os comentários abertos, cada pessoa também usa "title". Sem um autor único, não adivinhe.
   const author = video ? only(authors) : undefined
   const isComment = (e) => /coment|comment/i.test(e.label)
-  const searching = elements.some((e) => e.role !== 'text_field' && /^(?:pesquisar|pesquisa|buscar|search)$/i.test(e.label))
+  const searching = elements.some((e) => e.role !== 'text_field' && tiktok.search.test(e.label))
   const fields = elements.filter((e) => e.role === 'text_field')
   const draft = fields.some((e) => e.value && !searching)
   // O botão de publicar vem sem nome. O TikTok deixa no lugar o número interno do texto.
