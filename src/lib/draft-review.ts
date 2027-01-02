@@ -32,6 +32,8 @@ export const reviewActor = (actor: string): string => ACTOR_LABELS[actor] ?? act
 
 export const draftMediaUrl = (id: string): string => '/media/drafts/' + id.replace(/^drafts\//, '').split('/').map(encodeURIComponent).join('/')
 
+export const isManualDraft = ({ kind }: Pick<Draft, 'kind'>): boolean => kind === 'comment' || kind === 'reply'
+
 export const orderReviewQueue = (drafts: Draft[]): Draft[] => drafts.toSorted((a, b) =>
   REVIEW_STATUSES[a.status].priority - REVIEW_STATUSES[b.status].priority || b.updatedAt - a.updatedAt || b.id - a.id)
 

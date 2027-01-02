@@ -10,7 +10,7 @@ import type { ReviewScreen } from '@/server/screens'
 import { renderAt } from '@/test/render-at'
 
 vi.mock('@/lib/actions', () => ({
-  approveDraftAction: vi.fn(), createDraftAction: vi.fn(), saveOwnerDraftMediaAction: vi.fn(), editDraftAction: vi.fn(), markDraftPostedAction: vi.fn(),
+  generateDraftAction: vi.fn(), approveDraftAction: vi.fn(), createDraftAction: vi.fn(), saveOwnerDraftMediaAction: vi.fn(), editDraftAction: vi.fn(), markDraftPostedAction: vi.fn(),
   rejectDraftAction: vi.fn(), requeueDraftAction: vi.fn(), requestDraftChangesAction: vi.fn(),
   resolveDraftPublishedAction: vi.fn(), submitDraftAction: vi.fn(), withdrawDraftApprovalAction: vi.fn(),
 }))
@@ -56,7 +56,7 @@ const update = (draftId: number, fields: Partial<Draft>) => {
 beforeEach(() => {
   vi.clearAllMocks()
   data = { drafts: [], livePublishing: false, personas: [{ id: 1, name: 'Ana' }, { id: 2, name: 'Bia' }], accounts: [{ id: 1, personaId: 1, handle: 'ana_exemplo' }, { id: 2, personaId: 2, handle: 'bia_exemplo' }], events: {} }
-  vi.mocked(actions.approveDraftAction).mockImplementation(async ({ draftId }) => update(draftId, { status: data.drafts.find(({ id }) => id === draftId)?.kind === 'comment' ? 'ready_for_owner' : 'queued' }))
+  vi.mocked(actions.approveDraftAction).mockImplementation(async ({ draftId }) => update(draftId, { status: ['comment', 'reply'].includes(data.drafts.find(({ id }) => id === draftId)!.kind) ? 'ready_for_owner' : 'queued' }))
   vi.mocked(actions.rejectDraftAction).mockImplementation(async ({ draftId }) => update(draftId, { status: 'rejected' }))
   vi.mocked(actions.requestDraftChangesAction).mockImplementation(async ({ draftId }) => update(draftId, { status: 'draft' }))
   vi.mocked(actions.requeueDraftAction).mockImplementation(async ({ draftId }) => update(draftId, { status: 'queued', error: null }))
@@ -64,15 +64,16 @@ beforeEach(() => {
   vi.mocked(actions.resolveDraftPublishedAction).mockImplementation(async ({ draftId, platformUrl }) => update(draftId, { status: 'published', platformUrl, error: null }))
   vi.mocked(actions.submitDraftAction).mockImplementation(async ({ draftId }) => update(draftId, { status: 'in_review' }))
   vi.mocked(actions.withdrawDraftApprovalAction).mockImplementation(async ({ draftId }) => update(draftId, { status: 'in_review' }))
-  vi.mocked(actions.createDraftAction).mockImplementation(async ({ personaId, accountId, content }) => {
+  vi.mocked(actions.createDraftAction).mockImplementation(async ({ personaId, accountId, content, modelText }) => {
     const typed = content as DraftContent
     const draft = seed(typed.kind, 'draft', personaId)
-    Object.assign(draft, typed, { accountId, createdBy: 'owner', finalText: 'body' in typed.payload ? typed.payload.body : typed.payload.caption })
+    Object.assign(draft, typed, { accountId, createdBy: 'owner', modelText: modelText ?? '', modelTextSource: modelText ? 'model' : 'manual', finalText: 'body' in typed.payload ? typed.payload.body : typed.payload.caption })
     return success(draft)
   })
   vi.mocked(actions.saveOwnerDraftMediaAction).mockImplementation(async ({ personaId, file }) => success({
     id: `drafts/${personaId}/${file.name}`, type: file.type.startsWith('video/') ? 'video' : 'image',
   }))
+  vi.mocked(actions.generateDraftAction).mockImplementation(async ({ personaId, request }) => success({ personaId, kind: request.kind, text: 'Texto original do modelo.', model: 'fixture-model', isModelOutput: true }))
   vi.mocked(actions.editDraftAction).mockImplementation(async ({ draftId, content }) => {
     const typed = content as DraftContent
     return update(draftId, { ...typed, finalText: 'body' in typed.payload ? typed.payload.body : typed.payload.caption, status: 'draft' })
@@ -255,15 +256,15 @@ it('resolves needs_check with a permalink and shows it after refresh', async () 
   expect(screen.getByRole('link', { name: 'Ver publicação no Instagram' })).toHaveAttribute('href', 'https://example.com/published')
 })
 
-it('copies a manual comment and marks it posted after confirmation', async () => {
-  const draft = seed('comment', 'ready_for_owner')
+it.each(['comment', 'reply'] as const)('copies a manual %s and marks it posted after confirmation', async (kind) => {
+  const draft = seed(kind, 'ready_for_owner')
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
   show()
   await screen.findByRole('button', { name: 'Copiar texto' })
   click('Copiar texto')
   expect(await screen.findByText('Texto copiado.')).toBeVisible()
-  expect(writeText).toHaveBeenCalledWith('Que jardim bonito!')
+  expect(writeText).toHaveBeenCalledWith(draft.finalText)
   expect(actions.markDraftPostedAction).not.toHaveBeenCalled()
   click('Marcar como postado')
   click('Confirmar postagem manual')
@@ -374,4 +375,55 @@ it('shows that live publication is off and keeps the dry-run slot disabled', asy
   expect(await screen.findByRole('note')).toHaveTextContent('Publicação ao vivo desligada. Itens aprovados ficam na fila')
   expect(queue().getByText('Não publica enquanto estiver desligada')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Ensaio até antes de Compartilhar' })).toBeDisabled()
+})
+
+it.each(['comment', 'reply'] as const)('approves a manual %s without scheduling or phone controls', async (kind) => {
+  const draft = seed(kind)
+  show()
+  await screen.findByRole('button', { name: 'Aprovar' })
+  expect(screen.queryByRole('button', { name: 'Ensaio até antes de Compartilhar' })).toBeNull()
+  click('Aprovar')
+  expect(screen.queryByLabelText('Agendar para (opcional)')).toBeNull()
+  expect(screen.getByText(/O celular não publica comentários nem respostas/)).toBeVisible()
+  click('Confirmar aprovação')
+  await expectAction(vi.mocked(actions.approveDraftAction), draft, { scheduledAt: null })
+  await screen.findByRole('button', { name: 'Copiar texto' })
+  expect(queue().getByText('Postar manualmente')).toBeVisible()
+  expect(queue().getByText('Postagem manual')).toBeVisible()
+})
+
+it('retains generated text as modelText when the owner edits it before creating', async () => {
+  show()
+  await screen.findByRole('button', { name: 'Novo rascunho' })
+  click('Novo rascunho')
+  input('Formato do rascunho', 'comment')
+  input('Contexto', 'Um jardim perto da janela.')
+  input('URL do post de outra conta', 'https://example.com/garden')
+  click('Gerar texto')
+  await screen.findByText('Saída do modelo')
+  expect(screen.getByLabelText('Texto do comentário')).toHaveValue('Texto original do modelo.')
+  input('Texto do comentário', 'Texto revisado pelo dono.')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Criar rascunho' })).not.toBeDisabled())
+  click('Criar rascunho')
+  await waitFor(() => expect(actions.createDraftAction).toHaveBeenCalledWith(expect.objectContaining({
+    personaId: 1, modelText: 'Texto original do modelo.',
+    content: { kind: 'comment', payload: { targetPostUrl: 'https://example.com/garden', body: 'Texto revisado pelo dono.' } },
+  })))
+  expect(actions.generateDraftAction).toHaveBeenCalledWith({ personaId: 1, request: { kind: 'comment', context: { postCaption: 'Um jardim perto da janela.', visibleComments: [] } } })
+})
+
+it('uses the quoted comment to generate a reply and shows model errors without a fallback', async () => {
+  show()
+  await screen.findByRole('button', { name: 'Novo rascunho' })
+  click('Novo rascunho')
+  input('Formato do rascunho', 'reply')
+  input('Contexto', 'Nosso jardim em casa.')
+  input('Comentário recebido', 'Como cuidar do manjericão?')
+  vi.mocked(actions.generateDraftAction).mockResolvedValueOnce({ ok: false, error: 'O modelo local não respondeu.' })
+  click('Gerar texto')
+  expect(await screen.findByText('O modelo local não respondeu.')).toBeVisible()
+  expect(screen.getByLabelText('Texto da resposta')).toHaveValue('')
+  expect(actions.generateDraftAction).toHaveBeenCalledWith({ personaId: 1, request: { kind: 'reply', context: { ourPost: 'Nosso jardim em casa.', comment: 'Como cuidar do manjericão?' } } })
+  expect(screen.queryByText('Saída do modelo')).toBeNull()
+  expect(actions.createDraftAction).not.toHaveBeenCalled()
 })

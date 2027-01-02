@@ -13,6 +13,7 @@ import {
   approveDraftAction, editDraftAction, markDraftPostedAction, rejectDraftAction, requeueDraftAction,
   requestDraftChangesAction, resolveDraftPublishedAction, submitDraftAction, withdrawDraftApprovalAction,
 } from '@/lib/actions'
+import { isManualDraft } from '@/lib/draft-review'
 import type { Draft, DraftContent, DraftResult } from '@/lib/drafts'
 import { type Result, success } from '@/lib/result'
 import { approveDraftSchema, resolveDraftSchema, type DraftCommandInput } from '@/schemas/drafts'
@@ -32,7 +33,7 @@ const EditReviewForm = ({ draft, perform, close }: FormProps): ReactNode => {
   })
   return (
     <DialogForm form={form} submitLabel="Salvar texto">
-      <TextareaField control={form.control} name={draft.kind === 'comment' || draft.kind === 'reply' ? 'content.payload.body' : 'content.payload.caption'} label="Texto do rascunho" rows={6} />
+      <TextareaField control={form.control} name={isManualDraft(draft) ? 'content.payload.body' : 'content.payload.caption'} label="Texto do rascunho" rows={6} />
       <p className="text-sm text-muted-foreground">Salvar devolve o item para Rascunho. Envie para revisão e aprove o texto final antes da publicação.</p>
     </DialogForm>
   )
@@ -47,8 +48,8 @@ const ApproveReviewForm = ({ draft, perform, close }: FormProps): ReactNode => {
   })
   return (
     <DialogForm form={form} submitLabel="Confirmar aprovação">
-      {draft.kind === 'comment'
-        ? <p className="text-sm text-muted-foreground">Este comentário fica pronto para você copiar e postar manualmente. O celular não publica comentários em outras contas.</p>
+      {isManualDraft(draft)
+        ? <p className="text-sm text-muted-foreground">Este texto fica pronto para você copiar e postar manualmente. O celular não publica comentários nem respostas.</p>
         : <><ScheduleField control={form.control} name="scheduledAt" /><p className="text-sm text-muted-foreground">A aprovação libera este conteúdo para publicação no Android da conta de destino.</p></>}
     </DialogForm>
   )
@@ -132,8 +133,8 @@ export const ReviewActions = ({ draft, onFeedback }: { draft: Draft; onFeedback:
         )}
         {(draft.status === 'failed' || draft.status === 'needs_check') && <ConfirmDialog trigger={<Button variant="outline">Recolocar na fila</Button>} title="Recolocar na fila?" message={draft.status === 'needs_check' ? 'Confira primeiro o Instagram. Se o conteúdo já foi publicado, confirme com o link em vez de tentar novamente. Uma nova tentativa pode duplicar a publicação.' : 'O celular tentará publicar este conteúdo aprovado novamente.'} confirmLabel="Confirmar nova tentativa" action={() => confirm(() => requeueDraftAction(command))} />}
         {draft.status === 'needs_check' && <FormDialog title="Confirmar como publicado" trigger={<Button>Confirmar como publicado</Button>}>{(close) => <ResolveReviewForm draft={draft} perform={perform} close={close} />}</FormDialog>}
-        {draft.kind === 'comment' && draft.status === 'ready_for_owner' && (
-          <><Button variant="outline" onClick={() => void copy()}>Copiar texto</Button><ConfirmDialog trigger={<Button>Marcar como postado</Button>} title="Já postou no Instagram?" message="Marque somente depois de postar o comentário manualmente na conta de destino." confirmLabel="Confirmar postagem manual" action={() => confirm(() => markDraftPostedAction(command))} /></>
+        {isManualDraft(draft) && draft.status === 'ready_for_owner' && (
+          <><Button variant="outline" onClick={() => void copy()}>Copiar texto</Button><ConfirmDialog trigger={<Button>Marcar como postado</Button>} title="Já postou no Instagram?" message="Marque somente depois de postar o texto manualmente na conta de destino." confirmLabel="Confirmar postagem manual" action={() => confirm(() => markDraftPostedAction(command))} /></>
         )}
       </div>
       {draft.status === 'publishing' && <div className="flex gap-2"><Button variant="outline" disabled>Retirar aprovação</Button><Button variant="outline" disabled>Rejeitar</Button></div>}

@@ -8,7 +8,7 @@ import { ReviewActions } from '@/components/review-actions'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { EVENT_LABELS, KIND_LABELS, REVIEW_STATUSES, orderReviewQueue, reviewActor, reviewDate } from '@/lib/draft-review'
+import { EVENT_LABELS, KIND_LABELS, REVIEW_STATUSES, isManualDraft, orderReviewQueue, reviewActor, reviewDate } from '@/lib/draft-review'
 import { DRAFT_KINDS, DRAFT_STATUSES, type Draft, type DraftStatus } from '@/lib/drafts'
 import type { ReviewScreen } from '@/server/screens'
 
@@ -39,7 +39,7 @@ const ReviewFilter = ({ label, value, onChange, options }: {
 const Schedule = ({ draft }: { draft: Draft }): ReactNode => (
   <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
     <ClockIcon aria-hidden className="size-3.5 shrink-0" />
-    {draft.kind === 'comment' ? 'Postagem manual' : draft.scheduledAt === null ? 'Assim que o celular estiver livre' : reviewDate(draft.scheduledAt)}
+    {isManualDraft(draft) ? 'Postagem manual' : draft.scheduledAt === null ? 'Assim que o celular estiver livre' : reviewDate(draft.scheduledAt)}
   </span>
 )
 
@@ -116,7 +116,7 @@ export const ReviewPage = (): ReactNode => {
                 {selected.modelTextSource === 'model' ? <details className="rounded-lg bg-muted/40 p-3 text-sm"><summary className="cursor-pointer font-medium">Saída do modelo</summary><p className="mt-2 whitespace-pre-wrap wrap-anywhere">{selected.modelText}</p></details> : <Badge variant="outline">Texto manual</Badge>}
                 <DraftPreview key={'preview:' + selected.id + ':' + selected.revision} draft={selected} handle={handle(selected)} />
                 <ReviewActions key={'actions:' + selected.id + ':' + selected.revision} draft={selected} onFeedback={(text, conflict) => setFeedback({ text, conflict })} />
-                {selected.kind !== 'comment' && <div className="space-y-1"><Button variant="outline" disabled>Ensaio até antes de Compartilhar</Button><p className="text-xs text-muted-foreground">O ensaio no celular estará disponível após a configuração do publicador.</p></div>}
+                {!isManualDraft(selected) && <div className="space-y-1"><Button variant="outline" disabled>Ensaio até antes de Compartilhar</Button><p className="text-xs text-muted-foreground">O ensaio no celular estará disponível após a configuração do publicador.</p></div>}
                 <details className="border-t pt-4">
                   <summary className="cursor-pointer text-sm font-semibold">Histórico de alterações</summary>
                   <ol className="mt-3 space-y-3 border-l pl-4">

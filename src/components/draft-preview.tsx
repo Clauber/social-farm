@@ -24,7 +24,7 @@ export const DraftPreview = ({ draft, handle }: { draft: Draft; handle: string }
           <MessageCircleIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0"><p className="text-sm font-semibold">{handle}</p><p className="whitespace-pre-wrap wrap-anywhere">{draft.finalText}</p></div>
         </div>
-        {draft.kind === 'comment' && <p className="mt-4 text-xs text-muted-foreground">Após aprovar, copie o texto e poste manualmente no Instagram.</p>}
+        <p className="mt-4 text-xs text-muted-foreground">Após aprovar, copie o texto e poste manualmente no Instagram.</p>
       </section>
     )
   }

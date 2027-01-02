@@ -3,7 +3,10 @@ import { createDraftSchema, draftCommandSchema, draftContentSchema, editDraftSch
 
 export const reviewEditSchema = editDraftSchema.extend({ content: draftContentSchema })
 
-export const reviewCreateSchema = createDraftSchema.extend({ content: draftContentSchema })
+export const reviewCreateSchema = createDraftSchema.extend({
+  content: draftContentSchema,
+  generationContext: z.string('Informe o contexto em texto.').max(6000, 'Use até 6.000 caracteres no contexto.'),
+})
 export type ReviewCreateInput = z.input<typeof reviewCreateSchema>
 export const reviewNoteSchema = draftCommandSchema.extend({ note: z.string('Informe uma observação.').trim().min(1, 'Informe uma observação.') })
 
