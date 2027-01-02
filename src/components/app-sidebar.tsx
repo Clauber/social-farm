@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, BookmarkIcon, CheckIcon, FlameIcon, LayoutGridIcon, MenuIcon, PlusIcon, SmartphoneIcon } from 'lucide-react'
+import { ArrowUpRightIcon, BookmarkIcon, ClipboardCheckIcon, CheckIcon, FlameIcon, LayoutGridIcon, MenuIcon, PlusIcon, SmartphoneIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { NewPersona } from '@/components/new-persona'
@@ -113,6 +113,7 @@ export const AppSidebar = ({ navigation: { personas, pendingToday } }: AppSideba
     { href: '/aquecimento', label: 'Aquecimento', Icon: FlameIcon, badge: describePending(pendingToday) },
     { href: '/aparelhos', label: 'Aparelhos', Icon: SmartphoneIcon, badge: null },
     { href: '/editorial', label: 'Editorial', Icon: BookmarkIcon, badge: null },
+    { href: '/revisao', label: 'Revisão', Icon: ClipboardCheckIcon, badge: null },
   ]
   return (
     <>

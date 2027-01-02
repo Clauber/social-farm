@@ -9,6 +9,7 @@ import { EDITORIAL_BODY_MAX_BYTES } from '@/server/draft-media'
 import { postWarmup } from '@/server/routes/aquecimentos'
 import { getPhone, getPhoneLog, getPhoneScreen, postPhone } from '@/server/routes/iphone'
 import { getMedia } from '@/server/routes/media'
+import { getDraftMedia } from '@/server/routes/draft-media'
 import { postSync } from '@/server/routes/sync'
 import { devicesScreen, editorialScreen, homeScreen, panelScreen, personaScreen, reviewScreen, warmupAccountScreen, warmupScreen } from '@/server/screens'
 import { listPersonas } from '@/server/store'
@@ -67,4 +68,5 @@ app.get('/api/iphone/tela', ({ req }) => getPhoneScreen(req.raw))
 app.get('/api/iphone/log/:id', ({ req }) => getPhoneLog(req.raw, req.param('id')))
 app.post('/api/iphone', ({ req }) => postPhone(req.raw))
 app.post('/api/sync', ({ req }) => postSync(req.raw))
+app.get('/media/drafts/:personaId/:file', ({ req }) => getDraftMedia(req.param('personaId'), req.param('file'), req.header('range')))
 app.get('/media/:name', ({ req }) => getMedia(req.param('name')))

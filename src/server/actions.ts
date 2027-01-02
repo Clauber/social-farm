@@ -1,4 +1,6 @@
 import { nowInSeconds } from '@/lib/dates'
+import { type SaveOwnerDraftMediaInput, saveOwnerDraftMediaSchema } from '@/schemas/review'
+import { saveDraftMedia } from '@/server/draft-media'
 import {
   type CreatorWritingProfile, type EditorialAnalysis, type EditorialDraft, type EditorialVisualAnalysis,
   NEUTRAL_WRITING_PROFILE, analyzeEditorialBookmark, hasUsableMaterial,
@@ -29,7 +31,7 @@ import {
   type EditPersonaInput, type NewPersonaInput, type NewPhotosInput, editPersonaSchema, newPersonaSchema, newPhotosSchema,
 } from '@/schemas/persona'
 import { type SaveWarmupInput, type WarmupRuleInput, saveWarmupSchema, warmupRuleSchema } from '@/schemas/warmup'
-import { type Draft, type DraftEvent, type DraftResult, draftFailure } from '@/lib/drafts'
+import { type Draft, type DraftEvent, type DraftMedia, type DraftResult, draftFailure } from '@/lib/drafts'
 import {
   type ApproveDraftInput, type CreateDraftInput, type DraftCommandInput, type EditDraftInput, type ResolveDraftInput,
   approveDraftSchema, createDraftSchema, draftCommandSchema, editDraftSchema, resolveDraftSchema,
@@ -64,6 +66,15 @@ export const editDraftAction = async (input: EditDraftInput): Promise<DraftResul
   const fields = validate(editDraftSchema, input)
   if (!fields.ok) return draftFailure('validation', fields.error)
   return updateDraft([fields.value.personaId], fields.value, { role: 'owner' })
+}
+
+export const saveOwnerDraftMediaAction = async (input: SaveOwnerDraftMediaInput): Promise<DraftResult<DraftMedia>> => {
+  const fields = validate(saveOwnerDraftMediaSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  const { personaId, file } = fields.value
+  if (!getPersona(personaId)) return draftFailure('not_found', 'Persona não encontrada.')
+  const result = await saveDraftMedia(personaId, new Uint8Array(await file.arrayBuffer()), file.type)
+  return result.ok ? success({ id: result.value.id, type: result.value.type }) : result
 }
 
 const ownerDraftEvent = (input: DraftCommandInput, event: DraftEvent): DraftResult<Draft> => {

@@ -41,6 +41,7 @@ export const resetWritingProfileAction = remote('resetWritingProfileAction')
 export const deleteWritingProfileAction = remote('deleteWritingProfileAction')
 
 export const createDraftAction = remote('createDraftAction')
+export const saveOwnerDraftMediaAction = remote('saveOwnerDraftMediaAction')
 export const editDraftAction = remote('editDraftAction')
 export const submitDraftAction = remote('submitDraftAction')
 export const approveDraftAction = remote('approveDraftAction')

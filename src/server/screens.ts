@@ -9,15 +9,29 @@ import { phoneAccount } from '@/server/iphone-runner'
 import { type Navigation, getNavigation } from '@/server/navigation'
 import { type PersonaOverview, listOverviews, listStaleAccountIds } from '@/server/overview'
 import type { CreatorWritingProfile, EditorialBookmark } from '@/lib/editorial'
-import { listCreatorWritingProfiles, listDevices, listDrafts, listEditorialBookmarks } from '@/server/store'
+import { type DraftHistoryEvent, listAccounts, listCreatorWritingProfiles, listDevices, listDraftEvents, listDrafts, listEditorialBookmarks, listPersonas } from '@/server/store'
 import { type WarmupOverview, listWarmups, needsWarmupToday } from '@/server/warmup-overview'
 
 // O que cada tela recebe. Tudo aqui vira JSON, então nada de Date ou Map.
-export interface ReviewScreen { drafts: Draft[] }
+export interface ReviewScreen {
+  drafts: Draft[]
+  livePublishing: boolean
+  personas: { id: number; name: string }[]
+  accounts: { id: number; personaId: number; handle: string }[]
+  events: Record<number, DraftHistoryEvent[]>
+}
 
-export const reviewScreen = (personaIds: readonly number[]): ReviewScreen => ({
-  drafts: listDrafts(personaIds),
-})
+export const reviewScreen = (personaIds: readonly number[]): ReviewScreen => {
+  const drafts = listDrafts(personaIds)
+  const allowed = new Set(personaIds)
+  return {
+    drafts,
+    livePublishing: process.env.SOCIAL_FARM_LIVE_PUBLISH === '1',
+    personas: listPersonas().filter(({ id }) => allowed.has(id)).map(({ id, name }) => ({ id, name })),
+    accounts: listAccounts().filter(({ personaId }) => allowed.has(personaId)).filter(({ platform }) => platform === 'instagram').map(({ id, personaId, handle }) => ({ id, personaId, handle })),
+    events: Object.fromEntries(drafts.map(({ id }) => [id, listDraftEvents(personaIds, id)])),
+  }
+}
 
 export interface EditorialScreen {
   bookmarks: EditorialBookmark[]
