@@ -25,6 +25,7 @@ export type Draft = DraftContent & {
   accountId: number | null
   status: DraftStatus
   modelText: string
+  modelTextSource: 'manual' | 'model'
   finalText: string
   revision: number
   approvedRevision: number | null
@@ -134,6 +135,8 @@ export const validateDraftContent = (input: unknown): DraftResult<DraftContent> 
 }
 
 export interface VoiceExample {
+  draftId?: number | null
+  modelText?: string | null
   id: number
   personaId: number
   kind: DraftKind

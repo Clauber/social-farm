@@ -30,6 +30,7 @@ export interface EditorialAnalysis {
 }
 
 export interface WritingProfile {
+  language?: 'pt' | 'en'
   capitalization: 'sentence' | 'lowercase' | 'title'
   lowercaseI: boolean
   punctuation: 'standard' | 'minimal' | 'expressive'
@@ -192,7 +193,7 @@ export const analyzeEditorialBookmark = (
 ): EditorialAnalysis => analyzeMaterial(bookmark, imageMeta, captionFacts(bookmark.caption))
 
 export const isNeutralWritingProfile = (profile: WritingProfile): boolean =>
-  (Object.keys(NEUTRAL_WRITING_PROFILE) as (keyof WritingProfile)[]).every(
+  (profile.language ?? 'pt') === 'pt' && (Object.keys(NEUTRAL_WRITING_PROFILE) as (keyof WritingProfile)[]).every(
     (key) => profile[key] === NEUTRAL_WRITING_PROFILE[key],
   )
 

@@ -13,8 +13,11 @@ import {
   type Draft, type DraftActor, type DraftEvent, type DraftKind, type DraftResult, type DraftStatus,
   type VoiceExample, draftActorName, draftFailure, draftText, recoverDraft, transition, validateDraftContent,
 } from '@/lib/drafts'
-import { success } from '@/lib/result'
+import { type Result, failure, success } from '@/lib/result'
+import { type GeneratedDraftText, type PersonaVoiceExamples } from '@/lib/voice'
 import { validateDraftMedia } from '@/server/draft-media'
+import { draftPersonaWithModel } from '@/server/editorial-vision'
+import { type VoiceExampleInput, draftRequestSchema, voiceExampleSchema, deleteVoiceExampleSchema } from '@/schemas/voice'
 import { createDraftSchema, draftEventDetailsSchema, editDraftSchema } from '@/schemas/drafts'
 
 const ACCOUNT_COLUMNS = `
@@ -69,7 +72,7 @@ const CREATOR_COLUMNS = 'p.id AS personaId, p.name AS personaName'
 const CREATOR_PROFILE_QUERY = `
   SELECT ${CREATOR_COLUMNS}, w.capitalization, w.lowercase_i AS lowercaseI, w.punctuation,
     w.sentence_length AS sentenceLength, w.vocabulary, w.emoji_use AS emojiUse, w.tone, w.examples,
-    w.exclusions, w.updated_at AS updatedAt
+    w.exclusions, w.language, w.updated_at AS updatedAt
   FROM personas p LEFT JOIN creator_writing_profiles w ON w.persona_id = p.id
 `
 
@@ -80,7 +83,9 @@ const toCreatorWritingProfile = (row: CreatorProfileRow): CreatorWritingProfile 
   }
 
   const { capitalization, lowercaseI, punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions } = row
-  const profile = { capitalization, lowercaseI: Boolean(lowercaseI), punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions }
+  const profile: WritingProfile = { capitalization, lowercaseI: Boolean(lowercaseI), punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions,
+    ...(row.language === 'en' ? { language: row.language } : {}),
+  }
   return { personaId, personaName, updatedAt, hasCustomProfile: true, isNeutralDefault: isNeutralWritingProfile(profile), profile }
 }
 
@@ -95,25 +100,31 @@ export const getCreatorWritingProfile = (personaId: number): CreatorWritingProfi
     if (!tables.includes('personas')) return null
 
     const query = tables.includes('creator_writing_profiles')
-      ? CREATOR_PROFILE_QUERY
+      ? CREATOR_PROFILE_QUERY.replace('w.language', db.prepare("SELECT 1 FROM pragma_table_info('creator_writing_profiles') WHERE name = 'language'").get() ? 'w.language' : "'pt' AS language")
       : `SELECT ${CREATOR_COLUMNS}, NULL AS updatedAt FROM personas p`
     const row = db.prepare(query + ' WHERE p.id = ?').get(personaId) as CreatorProfileRow | undefined
     return row ? toCreatorWritingProfile(row) : null
   })
 
-export const upsertCreatorWritingProfile = (personaId: number, profile: WritingProfile): void => {
-  const { capitalization, lowercaseI, punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions } = profile
+export const upsertCreatorWritingProfile = (personaId: number, profile: WritingProfile): void => inTransaction(() => {
+  const previousExamples = getCreatorWritingProfile(personaId)?.profile.examples ?? ''
+  const { capitalization, lowercaseI, punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions, language = 'pt' } = profile
   getDb().prepare(`
     INSERT INTO creator_writing_profiles (
-      persona_id, capitalization, lowercase_i, punctuation, sentence_length, vocabulary, emoji_use, tone, examples, exclusions, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      persona_id, capitalization, lowercase_i, punctuation, sentence_length, vocabulary, emoji_use, tone, examples, exclusions, language, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(persona_id) DO UPDATE SET
       capitalization = excluded.capitalization, lowercase_i = excluded.lowercase_i, punctuation = excluded.punctuation,
       sentence_length = excluded.sentence_length, vocabulary = excluded.vocabulary, emoji_use = excluded.emoji_use,
-      tone = excluded.tone, examples = excluded.examples, exclusions = excluded.exclusions,
+      tone = excluded.tone, examples = excluded.examples, exclusions = excluded.exclusions, language = excluded.language,
       updated_at = MAX(creator_writing_profiles.updated_at + 1, excluded.updated_at)
-  `).run(personaId, capitalization, Number(lowercaseI), punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions, Date.now())
-}
+  `).run(personaId, capitalization, Number(lowercaseI), punctuation, sentenceLength, vocabulary, emojiUse, tone, examples, exclusions, language, Date.now())
+  for (const text of (examples === previousExamples ? [] : examples.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean))) {
+    getDb().prepare(`INSERT INTO voice_examples (persona_id, kind, text, source, created_at)
+      SELECT ?, 'photo', ?, 'manual', ? WHERE NOT EXISTS (SELECT 1 FROM voice_examples WHERE persona_id = ? AND text = ?)`)
+      .run(personaId, text, nowInSeconds(), personaId, text)
+  }
+})
 
 export const deleteCreatorWritingProfile = (personaId: number): void => {
   getDb().prepare('DELETE FROM creator_writing_profiles WHERE persona_id = ?').run(personaId)
@@ -300,7 +311,7 @@ export const deleteWarmup = (id: number): void => {
 }
 
 const DRAFT_COLUMNS = `id, persona_id AS personaId, account_id AS accountId, kind, status, payload,
-  model_text AS modelText, final_text AS finalText, revision, approved_revision AS approvedRevision, idempotency_key AS idempotencyKey,
+  model_text AS modelText, model_text_source AS modelTextSource, final_text AS finalText, revision, approved_revision AS approvedRevision, idempotency_key AS idempotencyKey,
   created_by AS createdBy, claimed_at AS claimedAt, attempt_id AS attemptId, device_id AS deviceId,
   share_tapped_at AS shareTappedAt, platform_url AS platformUrl, error,
   scheduled_at AS scheduledAt, created_at AS createdAt, updated_at AS updatedAt`
@@ -359,8 +370,49 @@ export const listDraftEvents = (personaIds: readonly number[], draftId: number):
 
 export const listVoiceExamples = (personaIds: readonly number[]): VoiceExample[] => {
   if (!personaIds.length) return []
-  return all<VoiceExample>(`SELECT id, persona_id AS personaId, kind, text, source, created_at AS createdAt
+  return all<VoiceExample>(`SELECT id, persona_id AS personaId, kind, text, source, model_text AS modelText, draft_id AS draftId, created_at AS createdAt
     FROM voice_examples WHERE persona_id IN (${slots(personaIds)}) ORDER BY created_at DESC, id DESC`, ...personaIds)
+}
+
+export const getPersonaVoiceExamples = (scope: readonly number[], personaId: number): PersonaVoiceExamples | null =>
+  scope.includes(personaId) && getPersona(personaId) ? { personaId, rows: listVoiceExamples([personaId]) } : null
+
+export const saveVoiceExample = (scope: readonly number[], input: VoiceExampleInput): Result<VoiceExample> => {
+  const parsed = voiceExampleSchema.safeParse(input)
+  if (!parsed.success) return failure('Informe um exemplo válido.')
+  const { personaId, id, kind, text } = parsed.data
+  if (!scope.includes(personaId) || !getPersona(personaId)) return failure('Persona não encontrada.')
+  const storedKind: DraftKind = kind === 'caption' ? 'photo' : kind
+  if (id !== undefined) {
+    const existing = listVoiceExamples([personaId]).find((example) => example.id === id)
+    if (!existing) return failure('Exemplo não encontrado.')
+    getDb().prepare('UPDATE voice_examples SET kind = ?, text = ? WHERE id = ? AND persona_id = ?')
+      .run(storedKind, text, id, personaId)
+    return success({ ...existing, kind: storedKind, text })
+  }
+  const createdAt = nowInSeconds()
+  const inserted = getDb().prepare("INSERT INTO voice_examples (persona_id, kind, text, source, created_at) VALUES (?, ?, ?, 'manual', ?)")
+    .run(personaId, storedKind, text, createdAt)
+  return success({ id: Number(inserted.lastInsertRowid), personaId, kind: storedKind, text, source: 'manual', modelText: null, createdAt })
+}
+
+export const deleteVoiceExample = (scope: readonly number[], personaId: number, id: number): Result<null> => {
+  if (!deleteVoiceExampleSchema.safeParse({ personaId, id }).success) return failure('Informe um exemplo válido.')
+  if (!scope.includes(personaId)) return failure('Persona não encontrada.')
+  const result = getDb().prepare('DELETE FROM voice_examples WHERE id = ? AND persona_id = ?').run(id, personaId)
+  return result.changes ? success(null) : failure('Exemplo não encontrado.')
+}
+
+export const generateDraftText = async (
+  scope: readonly number[], personaId: number, request: unknown,
+): Promise<Result<GeneratedDraftText>> => {
+  if (!scope.includes(personaId)) return failure('Persona não encontrada.')
+  const parsed = draftRequestSchema.safeParse(request)
+  if (!parsed.success) return failure('Informe um contexto válido para o rascunho.')
+  const examples = getPersonaVoiceExamples(scope, personaId)
+  const profile = examples ? getCreatorWritingProfile(personaId) : null
+  if (!examples || !profile) return failure('Persona não encontrada.')
+  return draftPersonaWithModel(profile, examples, parsed.data)
 }
 
 export const createDraft = (
@@ -378,7 +430,7 @@ export const createDraft = (
   if (!allowed.ok) return allowed
   const createdBy = draftActorName(actor)
   // Keep the original request so retries still match after an owner edits the draft.
-  const creationRequest = JSON.stringify({ personaId, accountId, content: content.value })
+  const creationRequest = JSON.stringify({ personaId, accountId, content: content.value, ...(fields.data.modelText ? { modelText: fields.data.modelText } : {}) })
   return inTransaction(() => {
     const existing = getDb().prepare('SELECT id, creation_request AS request FROM drafts WHERE created_by = ? AND idempotency_key = ?')
       .get(createdBy, idempotencyKey) as { id: number; request: string } | undefined
@@ -398,11 +450,12 @@ export const createDraft = (
     }
     const now = nowInSeconds()
     const text = draftText(content.value)
+    const modelText = fields.data.modelText ?? (actor.role === 'agent' ? text : '')
     const id = Number(getDb().prepare(`INSERT INTO drafts (persona_id, account_id, kind, status, payload, model_text,
-      final_text, idempotency_key, created_by, creation_request, scheduled_at, created_at, updated_at)
-      VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(personaId, accountId, content.value.kind, JSON.stringify(content.value.payload), actor.role === 'agent' ? text : '', text, idempotencyKey,
-        createdBy, creationRequest, null, now, now).lastInsertRowid)
+      final_text, idempotency_key, created_by, creation_request, scheduled_at, created_at, updated_at, model_text_source)
+      VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(personaId, accountId, content.value.kind, JSON.stringify(content.value.payload), modelText, text, idempotencyKey,
+        createdBy, creationRequest, null, now, now, modelText ? 'model' : 'manual').lastInsertRowid)
     const draft = getDraft(personaIds, id)!
     recordDraftEvent(draft, actor, 'create', null)
     return success(draft)
@@ -427,9 +480,11 @@ export const updateDraft = (
     const next = transition(draft, 'edit', actor)
     if (!next.ok) return next
     const text = draftText(content.value)
-    getDb().prepare(`UPDATE drafts SET payload = ?, final_text = ?, model_text = ?,
+    const modelText = fields.data.modelText ?? (actor.role === 'agent' && (text !== draft.finalText || draft.modelTextSource !== 'model') ? text : draft.modelText)
+    const modelTextSource = fields.data.modelText || actor.role === 'agent' ? 'model' : draft.modelTextSource
+    getDb().prepare(`UPDATE drafts SET payload = ?, final_text = ?, model_text = ?, model_text_source = ?,
       status = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`)
-      .run(JSON.stringify(content.value.payload), text, actor.role === 'agent' && text !== draft.finalText ? text : draft.modelText,
+      .run(JSON.stringify(content.value.payload), text, modelText, modelTextSource,
         next.value.status, nowInSeconds(), draft.id, draft.revision)
     const updated = getDraft([draft.personaId], draft.id)!
     recordDraftEvent(updated, actor, 'edit', draft.status, fields.data.note)
@@ -506,11 +561,18 @@ export const applyDraftEvent = (
       metadata.shareTappedAt, metadata.platformUrl, metadata.error, metadata.approvedRevision, metadata.scheduledAt, id, revision)
   const updated = getDraft(personaIds, id)!
   recordDraftEvent(updated, actor, event, draft.status, note)
+  if (event === 'withdraw_approval' || event === 'reject')
+    getDb().prepare('DELETE FROM voice_examples WHERE draft_id = ?').run(draft.id)
   if (event === 'approve') {
-    const source = !draft.modelText || (draft.createdBy === 'owner' && draft.modelText === draft.finalText)
-      ? 'manual' : draft.finalText === draft.modelText ? 'approved' : 'owner_edit'
-    getDb().prepare('INSERT INTO voice_examples (persona_id, kind, text, source, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(draft.personaId, draft.kind, draft.finalText, source, nowInSeconds())
+    const source = draft.modelTextSource !== 'model' ? 'manual'
+      : draft.finalText === draft.modelText ? 'approved' : 'owner_edit'
+    getDb().prepare(`INSERT INTO voice_examples (persona_id, kind, text, source, created_at, model_text, draft_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(draft_id) WHERE draft_id IS NOT NULL DO UPDATE SET
+        kind = excluded.kind, text = excluded.text, source = excluded.source,
+        created_at = excluded.created_at, model_text = excluded.model_text`)
+      .run(draft.personaId, draft.kind, draft.finalText, source, nowInSeconds(),
+        draft.modelTextSource === 'model' ? draft.modelText : null, draft.id)
   }
   return success(updated)
 })

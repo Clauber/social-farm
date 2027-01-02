@@ -13,6 +13,10 @@ const remote = <Name extends keyof ServerActions>(name: Name): ServerActions[Nam
   return send as ServerActions[Name]
 }
 
+export const generateDraftAction = remote('generateDraftAction')
+export const saveVoiceExampleAction = remote('saveVoiceExampleAction')
+export const deleteVoiceExampleAction = remote('deleteVoiceExampleAction')
+
 export const createPersonaAction = remote('createPersonaAction')
 export const updatePersonaAction = remote('updatePersonaAction')
 export const deletePersonaAction = remote('deletePersonaAction')
