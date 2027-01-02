@@ -235,6 +235,23 @@ export const MIGRATIONS = [
   INSERT INTO voice_examples (persona_id, kind, text, source, created_at)
     SELECT persona_id, 'photo', text, 'manual', at FROM examples WHERE text != ''
     AND NOT EXISTS (SELECT 1 FROM voice_examples v WHERE v.persona_id = examples.persona_id AND v.text = examples.text)`,
+  `CREATE TABLE post_captures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    url TEXT NOT NULL, caption TEXT NOT NULL, comments TEXT NOT NULL CHECK (json_valid(comments)),
+    screenshot TEXT NOT NULL, captured_at INTEGER NOT NULL
+  );
+  CREATE INDEX captures_by_persona ON post_captures (persona_id, captured_at DESC, id DESC);
+  CREATE TRIGGER captures_account_insert BEFORE INSERT ON post_captures
+    WHEN NOT EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id AND persona_id = NEW.persona_id AND platform = 'instagram')
+    BEGIN SELECT RAISE(ABORT, 'A conta deve pertencer à persona.'); END;
+  CREATE TABLE draft_dry_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, result TEXT NOT NULL CHECK (json_valid(result)), created_at INTEGER NOT NULL
+  );
+  CREATE INDEX dry_runs_by_draft ON draft_dry_runs (draft_id, id DESC)`,
 ]
 
 const migrate = (database: DatabaseSync): void => {

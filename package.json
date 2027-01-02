@@ -14,7 +14,8 @@
     "build": "vite build && vite build --ssr src/server/app.ts --outDir dist/server",
     "start": "node scripts/painel.mjs start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "publisher": "node scripts/editorial-worker.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

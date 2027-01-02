@@ -280,7 +280,7 @@ describe('device publication state', () => {
     let draft = claim(approve(create()))
     if (shared) draft = act(draft, 'share', system)
     const now = 2_000_000_000
-    expect(store.recoverPublishing(now)).toEqual([draft.id])
+    expect(store.recoverPublishing(now, now + 1)).toEqual([draft.id])
     draft = store.getDraft([personaA], draft.id)!
     expect(draft).toMatchObject({ status: shared ? 'needs_check' : 'failed',
       error: shared ? 'interrupted after Share, check Instagram' : 'interrupted before Share', updatedAt: now })
@@ -292,7 +292,8 @@ describe('device publication state', () => {
     expect(store.listDraftEvents([personaA], draft.id)).toEqual(history)
     expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'requeue', system)).toMatchObject({ ok: false, code: 'forbidden' })
     if (shared) expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'claim', system)).toMatchObject({ ok: false })
-    const requeued = act(draft, 'requeue')
+    if (shared) expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'requeue', owner)).toMatchObject({ ok: false, code: 'validation' })
+    const requeued = act(draft, 'requeue', owner, shared ? 'Conferido no Instagram; não foi publicado.' : undefined)
     expect(requeued).toMatchObject({ status: 'queued', attemptId: null, deviceId: null, claimedAt: null, shareTappedAt: null, error: null })
   })
 
@@ -329,13 +330,13 @@ describe('device publication state', () => {
     const history = [beforeShare, afterShare].map((draft) => store.listDraftEvents([personaA], draft.id))
     getDb().exec("CREATE TEMP TRIGGER fail_recovery BEFORE INSERT ON draft_events WHEN NEW.event = 'needs_check' BEGIN SELECT RAISE(ABORT, 'recovery failure'); END")
     try {
-      expect(() => store.recoverPublishing(now)).toThrow('recovery failure')
+      expect(() => store.recoverPublishing(now, now + 1)).toThrow('recovery failure')
       for (const [index, draft] of [beforeShare, afterShare].entries()) {
         expect(store.getDraft([personaA], draft.id)).toEqual(draft)
         expect(store.listDraftEvents([personaA], draft.id)).toEqual(history[index])
       }
     } finally { getDb().exec('DROP TRIGGER fail_recovery') }
-    expect(store.recoverPublishing(now)).toEqual([beforeShare.id, afterShare.id])
+    expect(store.recoverPublishing(now, now + 1)).toEqual([beforeShare.id, afterShare.id])
     const persisted = new DatabaseSync(path.join(dir, 'ugc.db'), { readOnly: true })
     try {
       for (const [draft, status, error] of [

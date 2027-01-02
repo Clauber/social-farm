@@ -1,6 +1,7 @@
 import { getDb, inTransaction, readExistingDatabase } from '@/server/db'
 import { nowInSeconds } from '@/lib/dates'
 import type { Device } from '@/lib/device'
+import type { DryRunResult, PostCapture } from '@/lib/post-capture'
 import {
   type CreatorWritingProfile, type EditorialBookmark, type WritingProfile, NEUTRAL_WRITING_PROFILE, isNeutralWritingProfile,
 } from '@/lib/editorial'
@@ -354,7 +355,7 @@ export interface DraftHistoryEvent {
   id: number
   draftId: number
   actor: string
-  event: DraftEvent
+  event: DraftEvent | 'dry_run'
   fromStatus: DraftStatus | null
   toStatus: DraftStatus
   note: string | null
@@ -424,6 +425,11 @@ export const createDraft = (
   if (!personaIds.includes(personaId)) return draftFailure('not_found', 'Persona não encontrada.')
   const content = validateDraftContent(fields.data.content)
   if (!content.ok) return content
+  if (content.value.kind === 'comment' && content.value.payload.captureId !== undefined) {
+    const capture = getPostCapture([fields.data.personaId], content.value.payload.captureId)
+    if (!capture || capture.url !== content.value.payload.targetPostUrl
+      || capture.accountId !== fields.data.accountId) return draftFailure('not_found', 'Captura não encontrada.')
+  }
   const media = validateDraftMedia(personaId, content.value)
   if (!media.ok) return media
   const allowed = transition({ kind: content.value.kind, status: 'draft', shareTappedAt: null }, 'create', actor)
@@ -470,6 +476,11 @@ export const updateDraft = (
   if (!personaIds.includes(fields.data.personaId)) return draftFailure('not_found', 'Rascunho não encontrado.')
   const content = validateDraftContent(fields.data.content)
   if (!content.ok) return content
+  if (content.value.kind === 'comment' && content.value.payload.captureId !== undefined) {
+    const capture = getPostCapture([fields.data.personaId], content.value.payload.captureId)
+    if (!capture || capture.url !== content.value.payload.targetPostUrl
+      || capture.accountId !== getDraft([fields.data.personaId], fields.data.draftId)?.accountId) return draftFailure('not_found', 'Captura não encontrada.')
+  }
   const media = validateDraftMedia(fields.data.personaId, content.value)
   if (!media.ok) return media
   return inTransaction(() => {
@@ -514,8 +525,8 @@ export const applyDraftEvent = (
     return draftFailure('validation', 'O horário só pode ser definido na aprovação.')
   if ((draft.kind === 'comment' || draft.kind === 'reply') && data.scheduledAt != null)
     return draftFailure('validation', 'Comentários e respostas são publicados manualmente pelo dono e não podem ser agendados.')
-  if (event === 'reject' && draft.status === 'needs_check' && !note?.trim())
-    return draftFailure('validation', 'Informe por que a publicação não deve ser tentada novamente.')
+  if ((event === 'reject' || event === 'requeue') && draft.status === 'needs_check' && !note?.trim())
+    return draftFailure('validation', 'Registre a conferência feita no Instagram antes de encerrar ou repetir a tentativa.')
   const metadata = {
     claimedAt: draft.claimedAt, attemptId: draft.attemptId, deviceId: draft.deviceId,
     shareTappedAt: draft.shareTappedAt, platformUrl: draft.platformUrl, error: draft.error,
@@ -562,7 +573,7 @@ export const applyDraftEvent = (
     .run(next.value.status, nowInSeconds(), metadata.claimedAt, metadata.attemptId, metadata.deviceId,
       metadata.shareTappedAt, metadata.platformUrl, metadata.error, metadata.approvedRevision, metadata.scheduledAt, id, revision)
   const updated = getDraft(personaIds, id)!
-  recordDraftEvent(updated, actor, event, draft.status, note)
+  recordDraftEvent(updated, actor, event, draft.status, event === 'claim' ? `attempt ${data.attemptId}` : note)
   if (event === 'withdraw_approval' || event === 'reject')
     getDb().prepare('DELETE FROM voice_examples WHERE draft_id = ?').run(draft.id)
   if (event === 'approve') {
@@ -579,8 +590,9 @@ export const applyDraftEvent = (
   return success(updated)
 })
 
-export const recoverPublishing = (now: number): number[] => inTransaction(() => {
-  const drafts = getDb().prepare(`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE status = 'publishing' ORDER BY id`).all() as DraftRow[]
+export const recoverPublishing = (now: number, leaseCutoff = now - 15 * 60): number[] => inTransaction(() => {
+  const drafts = getDb().prepare(`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE status = 'publishing'
+    AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY id`).all(leaseCutoff) as DraftRow[]
   return drafts.map((row) => {
     const draft = toDraft(row)
     const recovered = recoverDraft(draft)
@@ -592,6 +604,57 @@ export const recoverPublishing = (now: number): number[] => inTransaction(() => 
     return draft.id
   })
 })
+
+export const listPostCaptures = (personaIds: readonly number[], accountId?: number): PostCapture[] => {
+  if (!personaIds.length) return []
+  return all<Omit<PostCapture, 'comments'> & { comments: string }>(`SELECT id, persona_id AS personaId, account_id AS accountId, url, caption,
+    comments, screenshot, captured_at AS capturedAt FROM post_captures
+    WHERE persona_id IN (${slots(personaIds)}) ${accountId === undefined ? '' : 'AND account_id = ?'}
+    ORDER BY id DESC`, ...personaIds, ...(accountId === undefined ? [] : [accountId]))
+    .map((row) => ({ ...row, comments: JSON.parse(row.comments) }))
+}
+export const getPostCapture = (personaIds: readonly number[], id: number): PostCapture | null =>
+  listPostCaptures(personaIds).find((capture) => capture.id === id) ?? null
+export const savePostCapture = (input: Omit<PostCapture, 'id' | 'capturedAt'>): PostCapture => {
+  const result = getDb().prepare(`INSERT INTO post_captures
+    (persona_id, account_id, url, caption, comments, screenshot, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(input.personaId, input.accountId, input.url, input.caption, JSON.stringify(input.comments), input.screenshot, nowInSeconds())
+  return getPostCapture([input.personaId], Number(result.lastInsertRowid))!
+}
+export const listDraftDryRuns = (personaIds: readonly number[], draftId?: number): DryRunResult[] => {
+  if (!personaIds.length) return []
+  return getDb().prepare(`SELECT r.* FROM draft_dry_runs r JOIN drafts d ON d.id = r.draft_id
+    WHERE d.persona_id IN (${slots(personaIds)}) ${draftId === undefined ? '' : 'AND d.id = ?'} ORDER BY r.id DESC`)
+    .all(...personaIds, ...(draftId === undefined ? [] : [draftId])).map((row) => ({
+      ...JSON.parse(String(row.result)), id: Number(row.id), draftId: Number(row.draft_id),
+      revision: Number(row.revision), createdAt: Number(row.created_at),
+    }))
+}
+export const recordDraftDryRun = (
+  personaIds: readonly number[], draftId: number, revision: number,
+  result: Omit<DryRunResult, 'id' | 'draftId' | 'revision' | 'createdAt'>,
+): DryRunResult | null => inTransaction(() => {
+  const draft = getDraft(personaIds, draftId)
+  if (!draft) return null
+  getDb().prepare('INSERT INTO draft_dry_runs (draft_id, revision, result, created_at) VALUES (?, ?, ?, ?)')
+    .run(draftId, revision, JSON.stringify(result), nowInSeconds())
+  getDb().prepare(`INSERT INTO draft_events (draft_id, actor, event, from_status, to_status, note, at)
+    VALUES (?, 'owner', 'dry_run', ?, ?, ?, ?)`)
+    .run(draftId, draft.status, draft.status, result.stopReason ?? 'Ensaio concluído antes de Compartilhar.', nowInSeconds())
+  return listDraftDryRuns(personaIds, draftId)[0]!
+})
+
+export const reserveEditorialPhone = (id: string, payload: string): boolean => inTransaction(() => {
+  if (getDb().prepare('SELECT 1 FROM phone_batches WHERE active=1').get()) return false
+  getDb().prepare('INSERT INTO phone_batches (id, active, heartbeat, payload) VALUES (?, 1, ?, ?)').run(id, Date.now(), payload)
+  return true
+})
+export const heartbeatEditorialPhone = (id: string): boolean =>
+  Number(getDb().prepare('UPDATE phone_batches SET heartbeat=? WHERE id=? AND active=1').run(Date.now(), id).changes) === 1
+export const releaseEditorialPhone = (id: string, payload: string): void => {
+  getDb().prepare('UPDATE phone_batches SET active=0, heartbeat=?, payload=? WHERE id=? AND active=1')
+    .run(Date.now(), payload, id)
+}
 
 export const getWarmupRule = (): WarmupRule => {
   const rule = one<WarmupRule>('SELECT days, minutes, pause_days AS pauseDays FROM warmup_rule WHERE id = 1')

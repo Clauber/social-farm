@@ -28,7 +28,7 @@ export const draftContentSchema = z.discriminatedUnion('kind', [
     (items) => items.every(({ type }) => type === 'video'), 'Um Reel precisa de um vídeo.',
   ) }),
   variant('story', { ...post, media: post.media.length(1, 'Um Story precisa de exatamente um item.') }),
-  variant('comment', { targetPostUrl: postUrl, body: text }),
+  variant('comment', { targetPostUrl: postUrl, body: text, captureId: id.optional() }),
   variant('reply', { ownPostUrl: postUrl, commentAuthor: text, commentText: text, body: text }),
 ], { error: 'Escolha um tipo de rascunho válido.' })
 

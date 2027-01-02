@@ -1,4 +1,6 @@
 import { nowInSeconds } from '@/lib/dates'
+import { capturePost, runDraftDevice } from '@/server/device-publisher'
+import { capturePostSchema, type CapturePostInput } from '@/schemas/post-capture'
 import { type SaveOwnerDraftMediaInput, saveOwnerDraftMediaSchema } from '@/schemas/review'
 import { saveDraftMedia } from '@/server/draft-media'
 import {
@@ -120,6 +122,18 @@ export const resolveDraftPublishedAction = async (input: ResolveDraftInput): Pro
   if (!fields.ok) return draftFailure('validation', fields.error)
   const { personaId, draftId, revision, note, platformUrl } = fields.value
   return applyDraftEvent([personaId], draftId, revision, 'resolve_published', { role: 'owner' }, note, { platformUrl })
+}
+
+export const dryRunDraftAction = async (input: DraftCommandInput) => {
+  const fields = validate(draftCommandSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  const { personaId, draftId, revision } = fields.value
+  return runDraftDevice(personaId, draftId, revision, 'dry-run')
+}
+export const capturePostAction = async (input: CapturePostInput) => {
+  const fields = validate(capturePostSchema, input)
+  if (!fields.ok) return draftFailure('validation', fields.error)
+  return capturePost(fields.value.personaId, fields.value.accountId, fields.value.url)
 }
 
 export const deleteEditorialBookmarkAction = async (id: number): Promise<Result<null>> => {

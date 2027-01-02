@@ -17,7 +17,8 @@ export const REVIEW_STATUSES: Record<DraftStatus, { label: string; priority: num
   rejected: { label: 'Rejeitado', priority: 6 },
 }
 
-export const EVENT_LABELS: Record<DraftEvent, string> = {
+export const EVENT_LABELS: Record<DraftEvent | 'dry_run', string> = {
+  dry_run: 'Ensaio no celular',
   create: 'Criado', edit: 'Editado', submit: 'Enviado para revisão', withdraw: 'Retirado da revisão',
   approve: 'Aprovado', reject: 'Rejeitado', request_changes: 'Alterações solicitadas', withdraw_approval: 'Aprovação retirada',
   claim: 'Publicação iniciada', share: 'Compartilhamento iniciado', published: 'Publicado', fail: 'Falhou',

@@ -16,7 +16,7 @@ export type DraftContent =
   | { kind: 'carousel'; payload: PostPayload }
   | { kind: 'reel'; payload: PostPayload }
   | { kind: 'story'; payload: PostPayload }
-  | { kind: 'comment'; payload: { targetPostUrl: string; body: string } }
+  | { kind: 'comment'; payload: { targetPostUrl: string; body: string; captureId?: number } }
   | { kind: 'reply'; payload: { ownPostUrl: string; commentAuthor: string; commentText: string; body: string } }
 
 export type Draft = DraftContent & {

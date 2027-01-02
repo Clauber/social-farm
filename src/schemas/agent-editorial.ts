@@ -16,6 +16,8 @@ export const editorialInputs = {
   submit: draftCommandSchema,
   withdraw: draftCommandSchema,
   voice: persona,
+  captures: persona.extend({ accountId: id.optional() }),
+  capture: persona.extend({ captureId: id }),
   upload: persona.extend({ mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime']), base64: z.string().min(4).max(56 * 1024 * 1024) }),
 }
 export type EditorialOperation = keyof typeof editorialInputs

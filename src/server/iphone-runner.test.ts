@@ -134,6 +134,8 @@ it('bloqueia tentativas após um aviso mesmo sem sessão concluída', async () =
 it('respeita o limite diário e contas pausadas', async () => {
   await startBatch([ids[0]!], 12, 'segunda')
   await finished()
+  // As sessões simuladas recuam o relógio e podem começar ontem perto da meia-noite.
+  getDb().prepare('UPDATE warmup_sessions SET started_at=?-id WHERE account_id=?').run(Math.floor(Date.now() / 1000), ids[0]!)
   await expect(startBatch([ids[0]!], 12, 'teste')).rejects.toThrow('Limite diário')
   store.updatePersona(2, 'Julia', '', 'paused')
   await expect(startBatch([ids[1]!], 12, 'teste')).rejects.toThrow('Pausada')

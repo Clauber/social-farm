@@ -17,7 +17,7 @@ import { formatMinutes, pluralize } from '@/lib/format'
 import { type DeviceSystem, systems } from '@/lib/device'
 import { platforms } from '@/lib/platform'
 import { listWarmups, type WarmupOverview } from '@/server/warmup-overview'
-import { insertWarmup } from '@/server/store'
+import { insertWarmup, reserveEditorialPhone, heartbeatEditorialPhone, releaseEditorialPhone } from '@/server/store'
 import { phoneSessionSchema } from '@/schemas/iphone'
 import { warmupEntrySchema } from '@/schemas/warmup'
 import { phoneOfflineDelays, phoneRetryDelays, type PhoneAccount, type PhoneBatch, type PhoneJob, type PhoneProgress } from '@/lib/iphone'
@@ -217,7 +217,7 @@ export const latestBatch = (): PhoneBatch | null => {
       job.failures = [{ at: Number(row.heartbeat), message: job.detail }]
   }
   if (batch.active) {
-    batch.stopping = stopped(batch)
+    batch.stopping = batch.jobs.length > 0 && stopped(batch)
     const current = batch.jobs.find((j) => j.status === 'running')
     if (current) current.progress = progress(current)
     const silence = Date.now() - Number(row.heartbeat)
@@ -239,9 +239,27 @@ export const latestBatch = (): PhoneBatch | null => {
   return batch
 }
 
+export const withEditorialPhone = async <T>(operation: (assertHeld: () => void) => Promise<T>): Promise<T> => {
+  if (latestBatch()?.active) throw Error('device_busy')
+  const batch: PhoneBatch = {
+    id: randomUUID(), created: Date.now(), minutes: 0, prompt: 'editorial', agent: 'codex',
+    jobs: [], active: true, stopping: false, pid: process.pid,
+  }
+  if (!reserveEditorialPhone(batch.id, JSON.stringify(batch))) throw Error('device_busy')
+  let held = true
+  const heartbeat = setInterval(() => { held = heartbeatEditorialPhone(batch.id) }, 5000)
+  try {
+    return await operation(() => { if (!held || !heartbeatEditorialPhone(batch.id)) throw Error('device_lease_lost') })
+  } finally {
+    clearInterval(heartbeat)
+    batch.active = false
+    releaseEditorialPhone(batch.id, JSON.stringify(batch))
+  }
+}
+
 export const controlBatch = (id: string, action: 'stop' | 'approve' | 'skip', suggestion?: string): void => {
   const batch = latestBatch()
-  if (!batch?.active || batch.id !== id || batch.stopping) throw Error('Execução indisponível.')
+  if (!batch?.active || batch.id !== id || batch.stopping || !batch.jobs.length) throw Error('Execução indisponível.')
   const job = batch.jobs.find((j) => j.status === 'running')
   if (action === 'stop') {
     writeFileSync(stopFile(batch), '')

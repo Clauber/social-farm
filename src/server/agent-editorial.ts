@@ -3,7 +3,7 @@ import { success } from '@/lib/result'
 import { selectVoiceExamples } from '@/lib/voice'
 import { editorialInputs, editorialScopeSchema, type EditorialOperation } from '@/schemas/agent-editorial'
 import { uploadDraftMedia, validateDraftMedia } from '@/server/draft-media'
-import { applyDraftEvent, createDraft, getAccount, getCreatorWritingProfile, getDraft, getPersona, listAccounts, listDraftEvents, listDrafts, listVoiceExamples, updateDraft } from '@/server/store'
+import { getPostCapture, listPostCaptures, applyDraftEvent, createDraft, getAccount, getCreatorWritingProfile, getDraft, getPersona, listAccounts, listDraftEvents, listDrafts, listVoiceExamples, updateDraft } from '@/server/store'
 
 const unavailable = () => draftFailure('not_found', 'Recurso não encontrado.')
 const describeDraft = (draft: Draft) => ({
@@ -60,6 +60,15 @@ export const agentEditorial = async (operation: string, envelope: unknown) => {
       if (!validateDraftMedia(personaId, draft, true).ok) return unavailable()
       const result = applyDraftEvent([personaId], draftId, revision, operation, actor, note)
       return result.ok ? success({ draft: describeDraft(result.value) }) : result
+    }
+    case 'captures': {
+      const { accountId } = editorialInputs.captures.parse(input)
+      return success({ captures: listPostCaptures([personaId], accountId).filter((capture) => ownsAccount(personaId, capture.accountId)) })
+    }
+    case 'capture': {
+      const { captureId } = editorialInputs.capture.parse(input)
+      const capture = getPostCapture([personaId], captureId)
+      return capture && ownsAccount(personaId, capture.accountId) ? success({ capture }) : unavailable()
     }
     case 'voice': {
       const profile = getCreatorWritingProfile(personaId)!
