@@ -260,7 +260,7 @@ it('shows the local model error and removes a prior draft when generation fails'
   click('Selecionar')
   click('Gerar rascunho')
   await screen.findByRole('textbox', { name: 'Rascunho editável' })
-  click('Gerar rascunho')
+  fireEvent.click(await screen.findByRole('button', { name: 'Gerar rascunho' }))
   expect(await screen.findByText('Rascunho por modelo indisponível no momento. O modelo local não respondeu.')).toBeVisible()
   expect(screen.queryByRole('textbox', { name: 'Rascunho editável' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Copiar rascunho' })).toBeNull()
