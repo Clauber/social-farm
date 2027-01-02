@@ -200,6 +200,11 @@ it.each(['Recents', 'Photos'])('recognizes the story album source sheet headed %
   expect(composerScreen([heading, 'Videos', 'All Albums'].map((label, index) => button(label, index)))).toBe('album-source')
 })
 
+it('recognizes the native post gallery opened by the explicit Create new post menu', () => {
+  expect(composerScreen(['Select multiple button', 'Recents', 'Next', 'Cancel', 'GALLERY', 'PHOTO', 'VIDEO']
+    .map((label, index) => button(label, index)))).toBe('post-picker')
+})
+
 it('recognizes photo editing before the optional music recommendations load', () => {
   expect(composerScreen(['Gallery', 'Text', 'Filter', 'Next', 'Back'].map((label, index) => button(label, index)))).toBe('post-edit')
 })

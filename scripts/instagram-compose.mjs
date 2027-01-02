@@ -31,7 +31,8 @@ export const composerScreen = (els) => {
   if (has(els, 'Select album') && has(els, 'Albums')) return 'albums'
   if (els.some((e) => /^SF-[0-9a-f]{12}(?:,|$)/.test(e.label))
     && !els.some((e) => /thumbnail created on/.test(e.label))) return 'albums'
-  if (has(els, 'New post') && (has(els, 'Select multiple button') || (has(els, 'Next') && galleryTiles(els).length))) return 'post-picker'
+  if ((has(els, 'New post') && (has(els, 'Select multiple button') || (has(els, 'Next') && galleryTiles(els).length)))
+    || ['Select multiple button', 'Recents', 'Next', 'Cancel', 'GALLERY', 'PHOTO', 'VIDEO'].every((text) => has(els, text))) return 'post-picker'
   if (has(els, 'New reel') && (els.some((e) => /Album switcher/.test(e.label)) || galleryTiles(els).length)) return 'reel-picker'
   if (has(els, 'Add to story') && (els.some((e) => /Album switcher/.test(e.label)) || galleryTiles(els).length)) return 'story-picker'
   if (has(els, 'STORY') && has(els, 'REEL') && has(els, 'LIVE')) return 'camera'
@@ -222,6 +223,8 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
       if (!matchesProfile(await read(), handle.replace(/^@/, '').toLowerCase())) throw Error('account_mismatch')
       if (kind === 'story') await tap('profile', 'Add to story')
       else {
+        await bridge('swipe', 'down')
+        await bridge('wait')
         await tap('profile', 'Create New')
         await tap('create-menu', kind === 'reel' ? 'Create new reel' : 'Create new post')
       }
