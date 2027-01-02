@@ -13,6 +13,7 @@ const { saveDraftMedia } = await import('@/server/draft-media')
 const rae = store.insertPersona('TEST Rae', '')
 const other = store.insertPersona('TEST other', '')
 const raeAccount = store.insertAccount(rae, 'test_raevenbabe', 'instagram')
+const raeUnscopedAccount = store.insertAccount(rae, 'test_rae_second', 'instagram')
 const otherAccount = store.insertAccount(other, 'test_other', 'instagram')
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -22,12 +23,18 @@ const pem = (name: string, key: KeyObject) => {
   return file
 }
 const issuer = 'https://chat.example.com'
+const audience = 'farm.example.com'
 const org = 'TEST-org'
 const tools = ['list_drafts', 'get_draft', 'create_draft', 'update_draft', 'submit_draft', 'withdraw_draft', 'get_voice_profile', 'upload_draft_media']
 const env = {
-  SOCIAL_FARM_EDITORIAL_KEY_FILE: pem('editorial.pub', publicKey), SOCIAL_FARM_MCP_ISSUER: issuer, SOCIAL_FARM_MCP_ORGANIZATION: org,
-  SOCIAL_FARM_MCP_AGENTS: 'vee-test,reader-test,unscoped-test',
-  SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [rae] }, 'reader-test': { tools: ['get_draft'], personaIds: [rae] } }),
+  SOCIAL_FARM_EDITORIAL_KEY_FILE: pem('editorial.pub', publicKey), SOCIAL_FARM_MCP_ISSUER: issuer, SOCIAL_FARM_MCP_HOST: audience,
+  SOCIAL_FARM_MCP_ORGANIZATION: org, SOCIAL_FARM_MCP_AGENTS: 'vee-test,reader-test,unscoped-test,misscoped-test',
+  SOCIAL_FARM_MCP_SCOPES: JSON.stringify({
+    'vee-test': { tools, personaIds: [rae], accountIds: [raeAccount] },
+    'reader-test': { tools: ['get_draft'], personaIds: [rae], accountIds: [raeAccount] },
+    // Rae's persona with another persona's account.
+    'misscoped-test': { tools, personaIds: [rae], accountIds: [otherAccount] },
+  }),
 }
 for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
 const { app } = await import('@/server/app')
@@ -43,7 +50,7 @@ const digest = (body: string) => createHash('sha256').update(body).digest('base6
 /** What mcp.mjs signs. The panel refuses statements from the second it started, so these are dated just after. */
 const statement = (op: string, body: string, claims: Record<string, unknown> = {}, key = privateKey) => {
   const iat = Math.floor(Date.now() / 1000) + 2
-  const signed = `${part({ alg: 'EdDSA', typ: 'JWT' })}.${part({ iss: issuer, org, agent: 'vee-test', op, sha: digest(body), iat, exp: iat + 30, jti: randomUUID(), ...claims })}`
+  const signed = `${part({ alg: 'EdDSA', typ: 'JWT' })}.${part({ iss: issuer, aud: audience, org, agent: 'vee-test', op, sha: digest(body), iat, exp: iat + 30, jti: randomUUID(), ...claims })}`
   return `${signed}.${sign(null, Buffer.from(signed), key).toString('base64url')}`
 }
 const post = (operation: string, input: unknown, caller?: string | null, body = JSON.stringify(input)) =>
@@ -111,6 +118,32 @@ describe('signed editorial calls', () => {
     ] as const) expect(await call(operation, input), `${operation} ${JSON.stringify(input)}`).toEqual(notFound)
     expect(store.listDrafts([other]).map(({ id }) => id)).toEqual([foreignDraft.value.id])
   })
+
+  it("keeps Vee to @raevenbabe among Rae's accounts", async () => {
+    const media = await upload()
+    const outside = store.createDraft([rae], createInput(media.id, { accountId: raeUnscopedAccount }), { role: 'owner' })
+    if (!outside.ok) throw Error(outside.error)
+    const notFound = await call('get', { personaId: rae, draftId: 999_999 })
+    const command = { personaId: rae, draftId: outside.value.id, revision: outside.value.revision }
+    for (const [operation, input] of [
+      ['create', createInput(media.id, { accountId: raeUnscopedAccount })], ['get', { personaId: rae, draftId: outside.value.id }],
+      ['update', { ...command, content: photo(media.id) }], ['submit', command], ['list', { personaId: rae, accountId: raeUnscopedAccount }],
+    ] as const) expect(await call(operation, input), operation).toEqual(notFound)
+    expect((await call('list', { personaId: rae })).value.drafts.map(({ id }: Draft) => id)).not.toContain(outside.value.id)
+    expect((await call('voice', { personaId: rae })).value.accounts).toEqual([{ id: raeAccount, platform: 'instagram', handle: 'test_raevenbabe' }])
+    expect(store.getDraft([rae], outside.value.id)).toEqual(outside.value)
+  })
+
+  it("opens nothing for a scope whose accounts are not the persona's", async () => {
+    const notFound = await call('get', { personaId: rae, draftId: 999_999 })
+    for (const [operation, input] of [
+      ['upload', { personaId: rae, mimeType: 'image/png', base64: png.toString('base64') }], ['voice', { personaId: rae }], ['list', { personaId: rae }],
+    ] as const) {
+      const body = JSON.stringify(input)
+      const response = await post(operation, input, statement(operation, body, { agent: 'misscoped-test' }))
+      expect(await response.json(), operation).toEqual(notFound)
+    }
+  })
 })
 
 describe('refused callers', () => {
@@ -118,7 +151,7 @@ describe('refused callers', () => {
   const { privateKey: otherKey } = generateKeyPairSync('ed25519')
   const now = Math.floor(Date.now() / 1000)
   const reader = statement('create', body, { agent: 'reader-test' }).split('.')
-  const hs256 = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ iss: issuer, aud: 'farm.example.com', org, agent: 'vee-test', iat: now, exp: now + 60, jti: randomUUID() })}`
+  const hs256 = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ iss: issuer, aud: audience, org, agent: 'vee-test', iat: now, exp: now + 60, jti: randomUUID() })}`
   it.each([
     ['no statement', null],
     ['not a statement', 'TEST-not-a-statement'],
@@ -126,6 +159,8 @@ describe('refused callers', () => {
     ['claims swapped after signing', `${reader[0]}.${statement('create', body).split('.')[1]}.${reader[2]}`],
     ["agentes.chat's own HS256 statement", `${hs256}.${createHmac('sha256', 'TEST-secret-never-a-credential').update(hs256).digest('base64url')}`],
     ['another issuer', statement('create', body, { iss: 'https://other.example.com' })],
+    ['another audience', statement('create', body, { aud: 'other.example.com' })],
+    ['no audience', statement('create', body, { aud: undefined })],
     ['another workspace', statement('create', body, { org: 'TEST-other-org' })],
     ['an unknown agent', statement('create', body, { agent: 'TEST-unknown' })],
     ['an allowlisted agent without a scope', statement('create', body, { agent: 'unscoped-test' })],
@@ -134,6 +169,7 @@ describe('refused callers', () => {
     ['a statement for another body', statement('create', body.replace('TEST-refused', 'TEST-other'))],
     ['an expired statement', statement('create', body, { iat: now - 120, exp: now - 60 })],
     ['a statement that lives too long', statement('create', body, { exp: now + 3600 })],
+    ['a statement that ends before it starts', statement('create', body, { iat: now + 4, exp: now + 1 })],
   ])('refuses %s', async (_, caller) => {
     const before = store.listDrafts([rae, other])
     const response = await post('create', null, caller, body)
@@ -169,12 +205,16 @@ describe('caller configuration', () => {
     ['the private key', { SOCIAL_FARM_EDITORIAL_KEY_FILE: pem('editorial.key', privateKey) }],
     ['a key of another type', { SOCIAL_FARM_EDITORIAL_KEY_FILE: pem('ec.pub', ec) }],
     ['no issuer', { SOCIAL_FARM_MCP_ISSUER: '' }],
+    ['no audience', { SOCIAL_FARM_MCP_HOST: '' }],
     ['no workspace', { SOCIAL_FARM_MCP_ORGANIZATION: '' }],
     ['no agents', { SOCIAL_FARM_MCP_AGENTS: '' }],
     ['scopes that are not JSON', { SOCIAL_FARM_MCP_SCOPES: '{' }],
-    ['an unknown tool', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools: ['approve_draft'], personaIds: [rae] } }) }],
-    ['an unknown scope field', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [rae], accountIds: [raeAccount] } }) }],
-    ['no persona', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [] } }) }],
+    ['an unknown tool', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools: ['approve_draft'], personaIds: [rae], accountIds: [raeAccount] } }) }],
+    ['an unknown scope field', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [rae], accountIds: [raeAccount], handles: ['test_raevenbabe'] } }) }],
+    ['no persona', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [], accountIds: [raeAccount] } }) }],
+    ['no account list', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [rae] } }) }],
+    ['no account', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [rae], accountIds: [] } }) }],
+    ['an invalid account ID', { SOCIAL_FARM_MCP_SCOPES: JSON.stringify({ 'vee-test': { tools, personaIds: [rae], accountIds: [0] } }) }],
   ])('stays closed with %s', (_, change) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     expect(loadEditorialCaller({ ...env, ...change })).toBeNull()
@@ -186,7 +226,7 @@ describe('caller configuration', () => {
     const now = Math.floor(Date.now() / 1000)
     vi.spyOn(process, 'uptime').mockReturnValue(60)
     const check = loadEditorialCaller(env)!
-    expect(check(statement('list', input, { iat: now, exp: now + 30 }), 'list', Buffer.from(input))).toEqual({ agentId: 'vee-test', personaIds: [rae] })
+    expect(check(statement('list', input, { iat: now, exp: now + 30 }), 'list', Buffer.from(input))).toEqual({ agentId: 'vee-test', personaIds: [rae], accountIds: [raeAccount] })
     vi.spyOn(process, 'uptime').mockReturnValue(10)
     expect(() => loadEditorialCaller(env)!(statement('list', input, { iat: now - 20, exp: now + 10 }), 'list', Buffer.from(input))).toThrow('statement from before the start')
     vi.restoreAllMocks()

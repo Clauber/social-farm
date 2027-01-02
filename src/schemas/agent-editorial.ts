@@ -6,6 +6,7 @@ const id = z.number().int().positive()
 export const editorialScopeSchema = z.strictObject({
   agentId: z.string().min(1).max(100).regex(/^[\w-]+$/),
   personaIds: z.array(id).min(1).max(100),
+  accountIds: z.array(id).min(1).max(100),
 })
 export type EditorialScope = z.infer<typeof editorialScopeSchema>
 const persona = z.strictObject({ personaId: id })

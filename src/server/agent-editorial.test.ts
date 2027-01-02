@@ -21,7 +21,7 @@ const a = store.insertPersona('persona-a@example.com', '')
 const b = store.insertPersona('persona-b@example.com', '')
 const accountA = store.insertAccount(a, 'persona-a@example.com', 'instagram')
 const accountB = store.insertAccount(b, 'persona-b@example.com', 'instagram')
-const scope = { agentId: 'vee-test', personaIds: [a] }
+const scope = { agentId: 'vee-test', personaIds: [a], accountIds: [accountA] }
 const comment: DraftContent = { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post/1', body: 'A draft' } }
 let key = 0
 const createInput = (extra = {}) => ({ personaId: a, accountId: accountA, content: comment, idempotencyKey: `key-${++key}`, ...extra })
@@ -182,6 +182,7 @@ describe('editorial refusals', () => {
     const { draft } = await create()
     expect(await call('update', { personaId: a, draftId: draft.id, content: comment })).toMatchObject({ ok: false, code: 'validation' })
     expect(await call('list', { personaId: a }, { ...scope, personaIds: [] })).toMatchObject({ ok: false, code: 'validation' })
+    expect(await call('list', { personaId: a }, { ...scope, accountIds: [] })).toMatchObject({ ok: false, code: 'validation' })
     expect(await call('create', createInput({ actor: { role: 'owner' } }))).toMatchObject({ ok: false, code: 'validation' })
   })
 
@@ -232,7 +233,7 @@ describe('persona-bound draft media', () => {
   })
 
   it('refuses foreign or missing media on create, update, submit and in the store', async () => {
-    const media = value(await upload(b, { ...scope, personaIds: [b] })) as { id: string }
+    const media = value(await upload(b, { ...scope, personaIds: [b], accountIds: [accountB] })) as { id: string }
     const photo = (id: string): DraftContent => ({ kind: 'photo', payload: { caption: 'Media', media: [{ id, type: 'image' }] } })
     const absent = `drafts/${a}/00000000-0000-0000-0000-000000000000.png`
     const denied = await call('create', createInput({ content: photo(media.id) }))

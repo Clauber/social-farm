@@ -332,7 +332,7 @@ describe('device publisher and captures', () => {
     expect(capture).toMatchObject({ personaId, accountId, url: 'https://www.instagram.com/p/SYNTHETIC/', caption: 'Synthetic public post.', comments: ['nina.test commented: Nice.'] })
     expect(f.calls).toEqual(['factory', 'capture', 'close'])
     expect(reviewScreen([personaId]).captures).toEqual([capture])
-    const scope = { agentId: 'vee-test', personaIds: [personaId] }
+    const scope = { agentId: 'vee-test', personaIds: [personaId], accountIds: [accountId] }
     expect(await agentEditorial(scope, 'capture', { personaId, captureId: capture.id })).toEqual({ ok: true, value: { capture } })
     expect(await agentEditorial(scope, 'capture', { personaId: 800, captureId: capture.id })).toMatchObject({ ok: false, code: 'not_found' })
     expect(store.getPostCapture([800], capture.id)).toBeNull()

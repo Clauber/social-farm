@@ -11,12 +11,6 @@ const describeDraft = (draft: Draft) => ({
   revision: draft.revision, approvedRevision: draft.approvedRevision, status: draft.status, scheduled_at: draft.scheduledAt, platform_url: draft.platformUrl,
   error: draft.error, createdBy: draft.createdBy, createdAt: draft.createdAt, updatedAt: draft.updatedAt,
 })
-const ownsAccount = (personaId: number, accountId: number | null) => {
-  if (accountId === null) return true
-  const account = getAccount(accountId)
-  return account?.personaId === personaId && account.platform === 'instagram'
-}
-
 /** `trustedScope` comes from the signed caller check in `agent-caller.ts`, never from the request body. */
 export const agentEditorial = async (trustedScope: EditorialScope, operation: string, body: unknown) => {
   if (!Object.hasOwn(editorialInputs, operation)) return draftFailure('forbidden', 'Ação não permitida.')
@@ -25,18 +19,25 @@ export const agentEditorial = async (trustedScope: EditorialScope, operation: st
   if (!scope.success || !fields.success) return draftFailure('validation', 'Escopo ou dados inválidos.')
   const input = fields.data
   const { personaId } = input
-  if (!scope.data.personaIds.includes(personaId) || !getPersona(personaId)) return unavailable()
-  if ('accountId' in input && typeof input.accountId === 'number' && !ownsAccount(personaId, input.accountId)) return unavailable()
+  // A draft without an account names none. Any account must be the persona's Instagram account and listed in the scope.
+  const allowed = (accountId: number | null) => {
+    if (accountId === null) return true
+    const account = getAccount(accountId)
+    return scope.data.accountIds.includes(accountId) && account?.personaId === personaId && account.platform === 'instagram'
+  }
+  // A persona that owns none of the scope's accounts is out of scope for every operation, uploads included.
+  if (!scope.data.personaIds.includes(personaId) || !getPersona(personaId) || !scope.data.accountIds.some(allowed)) return unavailable()
+  if ('accountId' in input && typeof input.accountId === 'number' && !allowed(input.accountId)) return unavailable()
   if ('draftId' in input && typeof input.draftId === 'number') {
     const draft = getDraft([personaId], input.draftId)
-    if (!draft || !ownsAccount(personaId, draft.accountId)) return unavailable()
+    if (!draft || !allowed(draft.accountId)) return unavailable()
   }
   const actor = { role: 'agent' as const, id: scope.data.agentId }
   switch (operation) {
     case 'list': {
       const { accountId, kinds, statuses } = editorialInputs.list.parse(input)
       return success({ drafts: listDrafts([personaId], { kinds, statuses })
-        .filter((draft) => ownsAccount(personaId, draft.accountId) && (accountId === undefined || draft.accountId === accountId)).map(describeDraft) })
+        .filter((draft) => allowed(draft.accountId) && (accountId === undefined || draft.accountId === accountId)).map(describeDraft) })
     }
     case 'get': {
       const { draftId } = editorialInputs.get.parse(input)
@@ -61,12 +62,12 @@ export const agentEditorial = async (trustedScope: EditorialScope, operation: st
     }
     case 'captures': {
       const { accountId } = editorialInputs.captures.parse(input)
-      return success({ captures: listPostCaptures([personaId], accountId).filter((capture) => ownsAccount(personaId, capture.accountId)) })
+      return success({ captures: listPostCaptures([personaId], accountId).filter((capture) => allowed(capture.accountId)) })
     }
     case 'capture': {
       const { captureId } = editorialInputs.capture.parse(input)
       const capture = getPostCapture([personaId], captureId)
-      return capture && ownsAccount(personaId, capture.accountId) ? success({ capture }) : unavailable()
+      return capture && allowed(capture.accountId) ? success({ capture }) : unavailable()
     }
     case 'voice': {
       const profile = getCreatorWritingProfile(personaId)!
@@ -77,7 +78,7 @@ export const agentEditorial = async (trustedScope: EditorialScope, operation: st
           comment: selectVoiceExamples(profile, examples, 'comment'),
           reply: selectVoiceExamples(profile, examples, 'reply'),
         },
-        accounts: listAccounts().filter((account) => account.personaId === personaId && account.platform === 'instagram')
+        accounts: listAccounts().filter(({ id }) => allowed(id))
           .map(({ id, platform, handle }) => ({ id, platform, handle })),
       })
     }
