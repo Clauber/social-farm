@@ -404,7 +404,7 @@ export const deleteVoiceExample = (scope: readonly number[], personaId: number, 
 }
 
 export const generateDraftText = async (
-  scope: readonly number[], personaId: number, request: unknown,
+  scope: readonly number[], personaId: number, request: unknown, images?: string[],
 ): Promise<Result<GeneratedDraftText>> => {
   if (!scope.includes(personaId)) return failure('Persona não encontrada.')
   const parsed = draftRequestSchema.safeParse(request)
@@ -412,7 +412,7 @@ export const generateDraftText = async (
   const examples = getPersonaVoiceExamples(scope, personaId)
   const profile = examples ? getCreatorWritingProfile(personaId) : null
   if (!examples || !profile) return failure('Persona não encontrada.')
-  return draftPersonaWithModel(profile, examples, parsed.data)
+  return draftPersonaWithModel(profile, examples, parsed.data, images)
 }
 
 export const createDraft = (
@@ -512,6 +512,8 @@ export const applyDraftEvent = (
     return draftFailure('validation', 'Os dados da tentativa só podem ser definidos ao iniciar a publicação.')
   if (event !== 'approve' && data.scheduledAt !== undefined)
     return draftFailure('validation', 'O horário só pode ser definido na aprovação.')
+  if ((draft.kind === 'comment' || draft.kind === 'reply') && data.scheduledAt != null)
+    return draftFailure('validation', 'Comentários e respostas são publicados manualmente pelo dono e não podem ser agendados.')
   if (event === 'reject' && draft.status === 'needs_check' && !note?.trim())
     return draftFailure('validation', 'Informe por que a publicação não deve ser tentada novamente.')
   const metadata = {

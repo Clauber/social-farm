@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { NEUTRAL_WRITING_PROFILE, type WritingProfile } from '@/lib/editorial'
-import { buildDraftPrompt, selectVoiceExamples, styleScore, type PersonaVoiceProfile } from '@/lib/voice'
+import { NEUTRAL_WRITING_PROFILE, type CreatorWritingProfile, type WritingProfile } from '@/lib/editorial'
+import { buildDraftPrompt, selectVoiceExamples, styleScore } from '@/lib/voice'
 import type { VoiceExample } from '@/lib/drafts'
 
-const creator = <P extends number>(personaId: P): PersonaVoiceProfile<P> => ({
+const creator = (personaId: number): CreatorWritingProfile => ({
   personaId, personaName: 'Fictional creator ' + personaId, updatedAt: null, hasCustomProfile: true, isNeutralDefault: false,
   profile: { ...NEUTRAL_WRITING_PROFILE, language: 'en', tone: 'quiet-a' },
 })
-const example = <P extends number>(id: number, personaId: P, source: VoiceExample['source'], kind: VoiceExample['kind'] = 'comment'): VoiceExample & { personaId: P } => ({
+const example = (id: number, personaId: number, source: VoiceExample['source'], kind: VoiceExample['kind'] = 'comment'): VoiceExample => ({
   id, personaId, kind, source, createdAt: id, text: 'example-' + id,
 })
 const request = { kind: 'comment', context: { postCaption: 'A fictional garden', visibleComments: ['Green leaves'] } } as const
@@ -20,13 +20,8 @@ describe('persona voice prompts', () => {
     const prompt = buildDraftPrompt(profile, { personaId: 1, rows: [example(1, 1, 'manual')] }, commentRequest)
     expect(prompt).toContain('quiet-a')
     expect(prompt).not.toContain('legacy blob')
-    expect(() => buildDraftPrompt(creator<number>(1), { personaId: 1, rows: [example(2, 2, 'manual')] }, commentRequest)).toThrow('única persona')
-    if (false) {
-      // @ts-expect-error A profile and a collection with different literal persona IDs cannot be combined.
-      buildDraftPrompt(profile, { personaId: 2, rows: [] }, commentRequest)
-      // @ts-expect-error Rows from a second persona cannot enter the first persona's collection.
-      buildDraftPrompt(profile, { personaId: 1, rows: [example(2, 2, 'manual')] }, commentRequest)
-    }
+    expect(() => buildDraftPrompt(profile, { personaId: 2, rows: [] }, commentRequest)).toThrow('única persona')
+    expect(() => buildDraftPrompt(profile, { personaId: 1, rows: [example(2, 2, 'manual')] }, commentRequest)).toThrow('única persona')
   })
 
   it('selects the same kind, owner edits then approved then manual, newest first, capped at eight', () => {
@@ -34,7 +29,7 @@ describe('persona voice prompts', () => {
       example(4, 1, 'owner_edit'), ...Array.from({ length: 10 }, (_, i) => example(i + 10, 1, 'manual')),
       example(300, 1, 'owner_edit', 'reply')]
     const selected = selectVoiceExamples(creator(1), { personaId: 1, rows }, 'comment')
-    expect(selected.map(({ id }) => id)).toEqual([4, 2, 90, 100, 19, 18, 17, 16])
+    expect(selected.map(({ text }) => text)).toEqual([4, 2, 90, 100, 19, 18, 17, 16].map((id) => 'example-' + id))
     expect(rows[0]!.id).toBe(100)
   })
 

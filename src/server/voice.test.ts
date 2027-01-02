@@ -17,7 +17,7 @@ old.exec('PRAGMA foreign_keys = OFF')
 for (const [index, sql] of MIGRATIONS.slice(0, 7).entries()) old.exec(`${sql}; PRAGMA user_version = ${index + 1}`)
 old.prepare('INSERT INTO personas (id, name, about, created_at) VALUES (?, ?, ?, ?)').run(101, 'legacy-a@example.com', '', 100)
 old.prepare('INSERT INTO personas (id, name, about, created_at) VALUES (?, ?, ?, ?)').run(102, 'legacy-b@example.com', '', 100)
-old.prepare('INSERT INTO creator_writing_profiles (persona_id, examples, updated_at) VALUES (?, ?, ?)').run(101, 'first legacy line\r\nsecond legacy line', 100000)
+old.prepare('INSERT INTO creator_writing_profiles (persona_id, examples, updated_at) VALUES (?, ?, ?)').run(101, '\t first legacy line\r\nsecond legacy line \t\r\n \t\r\n third legacy paragraph\t\n\n\nthird legacy paragraph\n\n\t ', 100000)
 old.prepare('INSERT INTO creator_writing_profiles (persona_id, examples, updated_at) VALUES (?, ?, ?)').run(102, 'other legacy line', 100000)
 old.close()
 const store = await import('@/server/store')
@@ -53,13 +53,44 @@ afterAll(() => {
 })
 
 it('migrates legacy blobs into persona-specific manual caption rows and does not duplicate on reopen', () => {
-  expect(store.listVoiceExamples([101]).map(({ text }) => text).sort()).toEqual(['first legacy line', 'second legacy line'])
+  expect(store.listVoiceExamples([101]).map(({ text }) => text).sort()).toEqual(['first legacy line\nsecond legacy line', 'third legacy paragraph'])
   expect(store.listVoiceExamples([102]).map(({ text }) => text)).toEqual(['other legacy line'])
   expect(store.listVoiceExamples([101]).every(({ source, kind }) => source === 'manual' && kind === 'photo')).toBe(true)
+  const importSql = MIGRATIONS[7]!.slice(MIGRATIONS[7]!.indexOf('WITH RECURSIVE'))
+  getDb().exec(importSql)
+  getDb().exec(importSql)
   getDb().close()
   delete (globalThis as typeof globalThis & { ugcDatabase?: DatabaseSync }).ugcDatabase
   const reopened = getDb()
   expect(reopened.prepare('SELECT COUNT(*) AS count FROM voice_examples WHERE persona_id IN (101, 102)').get()?.count).toBe(3)
+})
+
+it('uses learned caption pairs, deterministic options and model provenance in the owner bookmark action', async () => {
+  const deviceId = store.insertDevice({ name: 'Fictional Android', system: 'android', serial: 'bookmark-device-' + a })
+  const accountId = store.insertAccount(a, 'bookmark-a@example.com', 'instagram', deviceId)
+  const media = [{ id: 'fictional-image', type: 'image' as const }]
+  const before = 'An elaborate original model caption about a garden.'
+  const after = 'low key leafy mood'
+  let draft = value(store.createDraft([a], { personaId: a, accountId, idempotencyKey: 'bookmark-learning-' + a,
+    content: { kind: 'photo', payload: { caption: before, media } } }, agent))
+  draft = value(store.updateDraft([a], { personaId: a, draftId: draft.id, revision: draft.revision,
+    content: { kind: 'photo', payload: { caption: after, media } } }, owner))
+  draft = value(store.applyDraftEvent([a], draft.id, draft.revision, 'submit', agent))
+  value(store.applyDraftEvent([a], draft.id, draft.revision, 'approve', owner))
+  value(store.saveVoiceExample([b], { personaId: b, kind: 'caption', text: 'B-only caption' }))
+  const bookmarkId = store.insertEditorialBookmark({ referenceUrl: 'https://example.com/garden', caption: 'Garden leaves',
+    imageFile: null, imageNotes: 'A fictional garden' })
+  expect(value(await actions.draftEditorialBookmarkAction({ bookmarkId, personaId: a, angle: 'Look at the leaves' })))
+    .toMatchObject({ bookmarkId, personaId: a, isModelOutput: true })
+  const first = requests()[0]!
+  expect(first.options).toEqual({ seed: 42, temperature: 0.2 })
+  const prompt = first.messages[0]!.content
+  expect(prompt).toContain(JSON.stringify({ source: 'owner_edit', text: after, before, after }))
+  expect(prompt).not.toContain('B-only')
+  vi.mocked(fetch).mockClear()
+  vi.mocked(fetch).mockImplementation(async () => modelReply(before))
+  expect((await actions.draftEditorialBookmarkAction({ bookmarkId, personaId: a })).ok).toBe(false)
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
 it('isolates example creation, editing and deletion, including forged IDs and scope', () => {

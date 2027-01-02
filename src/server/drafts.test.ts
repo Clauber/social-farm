@@ -175,11 +175,12 @@ describe('draft persistence', () => {
     { kind: 'reel', payload: { caption: '', media: [{ id: 'video-1', type: 'video' }] } },
     { kind: 'story', payload: { caption: '', media: photo.payload.media } }, reply, comment] satisfies DraftContent[])(
     'approves $kind directly and binds the reviewed revision and schedule', (content) => {
-      for (const scheduledAt of [undefined, null, 4_000_000_000]) {
+      const manual = content.kind === 'comment' || content.kind === 'reply'
+      for (const scheduledAt of manual ? [undefined, null] : [undefined, null, 4_000_000_000]) {
         const review = act(create(content), 'submit')
         const approved = act(review, 'approve', owner, undefined, { scheduledAt })
         expect(store.getDraft([personaA], approved.id)).toMatchObject({
-          status: content.kind === 'comment' ? 'ready_for_owner' : 'queued',
+          status: manual ? 'ready_for_owner' : 'queued',
           approvedRevision: review.revision, scheduledAt: scheduledAt ?? null,
           accountId: review.accountId, payload: review.payload, revision: review.revision + 1,
         })
@@ -237,9 +238,23 @@ describe('draft persistence', () => {
   })
 })
 
+it.each([comment, reply])('keeps $kind manual, rejects schedules and preserves the copyable payload', (content) => {
+  let draft = act(create(content), 'submit', agent)
+  expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'approve', owner, undefined, { scheduledAt: 123 }))
+    .toMatchObject({ ok: false, code: 'validation', error: expect.stringContaining('manualmente') })
+  draft = act(draft, 'approve', owner)
+  expect(store.getDraft([personaA], draft.id)).toMatchObject({ status: 'ready_for_owner', scheduledAt: null, payload: content.payload })
+  expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'claim', system, undefined,
+    { deviceId: android, attemptId: 'manual-' + draft.id })).toMatchObject({ ok: false, code: 'unsupported' })
+  draft = act(draft, 'withdraw_approval', owner)
+  expect(draft.status).toBe('in_review')
+  draft = act(draft, 'approve', owner)
+  expect(act(draft, 'mark_posted', owner).status).toBe('posted_by_owner')
+})
+
 describe('device publication state', () => {
   it('claims a free Android, records Share before publication and requires a permalink', () => {
-    let draft = claim(approve(create(reply)))
+    let draft = claim(approve(create(photo)))
     expect(draft).toMatchObject({ status: 'publishing', deviceId: android, attemptId: expect.any(String), claimedAt: expect.any(Number), shareTappedAt: null })
     expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'published', system, undefined, { attemptId: draft.attemptId! })).toMatchObject({ ok: false, code: 'validation' })
     draft = act(draft, 'share', system)
@@ -341,7 +356,7 @@ describe('device publication state', () => {
   })
 
   it.each(['queued', 'failed', 'ready_for_owner'] as const)('lets the owner withdraw approval from %s and approve a new schedule', (status) => {
-    let draft = approve(create(status === 'ready_for_owner' ? comment : photo), 1)
+    let draft = approve(create(status === 'ready_for_owner' ? comment : photo), status === 'ready_for_owner' ? undefined : 1)
     if (status === 'failed') draft = act(claim(draft), 'fail', system, 'Falhou antes de Share.')
     for (const actor of [agent, system])
       expect(store.applyDraftEvent([personaA], draft.id, draft.revision, 'withdraw_approval', actor))
@@ -350,9 +365,10 @@ describe('device publication state', () => {
     expect(withdrawn).toMatchObject({ status: 'in_review', approvedRevision: null, scheduledAt: null, attemptId: null, error: null })
     expect(store.applyDraftEvent([personaA], withdrawn.id, withdrawn.revision, 'claim', system, undefined,
       { deviceId: android, attemptId: 'withdrawn' })).toMatchObject({ ok: false, code: status === 'ready_for_owner' ? 'unsupported' : 'invalid_transition' })
-    const rescheduled = act(withdrawn, 'approve', owner, undefined, { scheduledAt: 4_000_000_000 })
+    const scheduledAt = status === 'ready_for_owner' ? null : 4_000_000_000
+    const rescheduled = act(withdrawn, 'approve', owner, undefined, { scheduledAt })
     expect(rescheduled).toMatchObject({ status: status === 'ready_for_owner' ? 'ready_for_owner' : 'queued',
-      approvedRevision: withdrawn.revision, scheduledAt: 4_000_000_000 })
+      approvedRevision: withdrawn.revision, scheduledAt })
   })
 
   it('allows editing or rejecting after the owner withdraws approval', () => {
