@@ -130,6 +130,7 @@ export const validateDraftContent = (input: unknown): DraftResult<DraftContent> 
 }
 
 export interface VoiceExample {
+  modelText?: string | null
   id: number
   personaId: number
   kind: DraftKind

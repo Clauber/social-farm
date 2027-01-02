@@ -15,6 +15,7 @@ import {
   setDeviceAccounts, setMainPhoto, setMarkedWarm, updatePersona, updateWarmup, updateWarmupRule,
   deleteCreatorWritingProfile, deleteEditorialBookmark, getCreatorWritingProfile, getEditorialBookmark,
   insertEditorialBookmark, upsertCreatorWritingProfile, applyDraftEvent, createDraft, updateDraft,
+  generateDraftText, saveVoiceExample, deleteVoiceExample, listVoiceExamples,
 } from '@/server/store'
 import { type UpdateStatus, checkUpdate, startUpdate } from '@/server/update'
 import { validate } from '@/server/validate'
@@ -34,6 +35,24 @@ import {
   type CreateDraftInput, type DraftCommandInput, type EditDraftInput, type ResolveDraftInput,
   createDraftSchema, draftCommandSchema, editDraftSchema, resolveDraftSchema,
 } from '@/schemas/drafts'
+
+import { selectVoiceExamples } from '@/lib/voice'
+import { type GenerateDraftInput, type VoiceExampleInput, generateDraftSchema, voiceExampleSchema, deleteVoiceExampleSchema } from '@/schemas/voice'
+
+export const generateDraftAction = async (input: GenerateDraftInput) => {
+  const fields = validate(generateDraftSchema, input)
+  return fields.ok ? generateDraftText([fields.value.personaId], fields.value.personaId, fields.value.request) : fields
+}
+
+export const saveVoiceExampleAction = async (input: VoiceExampleInput) => {
+  const fields = validate(voiceExampleSchema, input)
+  return fields.ok ? saveVoiceExample([fields.value.personaId], fields.value) : fields
+}
+
+export const deleteVoiceExampleAction = async (input: { personaId: number; id: number }) => {
+  const fields = validate(deleteVoiceExampleSchema, input)
+  return fields.ok ? deleteVoiceExample([fields.value.personaId], fields.value.personaId, fields.value.id) : fields
+}
 
 const PERSONA_GONE = 'Essa persona não existe mais.'
 const PHOTO_GONE = 'Essa foto não existe mais.'
@@ -128,7 +147,9 @@ export const draftEditorialBookmarkAction = async (input: DraftEditorialInput): 
   }
 
   const imageMeta = await readEditorialImageMeta(bookmark.imageFile).catch(() => null)
-  return draftEditorialWithModel(bookmark, imageMeta, creator, angle)
+  return draftEditorialWithModel(bookmark, imageMeta, {
+    ...creator, profile: { ...creator.profile, examples: selectVoiceExamples(creator, { personaId, rows: listVoiceExamples([personaId]) }, 'caption').map((example) => example.text).join('\n') },
+  }, angle)
 }
 
 const CREATOR_GONE = 'Essa criadora não existe mais.'

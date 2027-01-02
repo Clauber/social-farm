@@ -25,6 +25,7 @@ export const draftEditorialSchema = analyzeEditorialSchema.extend({
 export const writingProfilePersonaSchema = z.object({ personaId: idSchema })
 
 export const writingProfileSchema = writingProfilePersonaSchema.extend({
+  language: z.enum(['pt', 'en'], 'Escolha português ou inglês.').optional(),
   personaId: z.custom<number>((value) => idSchema.safeParse(value).success, 'Selecione uma criadora válida.'),
   capitalization: z.enum(['sentence', 'lowercase', 'title'], 'Escolha uma capitalização válida.'),
   lowercaseI: z.boolean('Informe se o "i" deve ficar minúsculo.'),

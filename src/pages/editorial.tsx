@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef, useState, useTransition } from 'react'
 import { type Control, useController, useFormState } from 'react-hook-form'
 import { useLoaderData } from 'react-router'
+import { VoiceExamples } from '@/components/voice-examples'
+import type { VoiceExample } from '@/lib/drafts'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { TextField, TextareaField } from '@/components/form/text-field'
 import { useActionForm } from '@/components/form/use-action-form'
@@ -85,7 +87,7 @@ const SELECT_CLASS = 'h-9 w-full rounded-lg border border-input bg-background px
 
 const ProfileSelect = ({ control, name, label, options }: {
   control: Control<WritingProfileInput>
-  name: 'capitalization' | 'punctuation' | 'sentenceLength' | 'emojiUse'
+  name: 'capitalization' | 'punctuation' | 'sentenceLength' | 'emojiUse' | 'language'
   label: string
   options: Record<string, string>
 }): ReactNode => {
@@ -110,7 +112,7 @@ const WritingProfileForm = ({ creator, onSuccess }: {
   const { personaId, profile, hasCustomProfile } = creator
   const { control, onSubmit, pending } = useActionForm({
     schema: writingProfileSchema,
-    defaultValues: { personaId, ...profile },
+    defaultValues: { personaId, ...profile, language: profile.language ?? 'pt' },
     action: saveWritingProfileAction,
     onSuccess: () => onSuccess('Perfil salvo.'),
   })
@@ -143,9 +145,9 @@ const WritingProfileForm = ({ creator, onSuccess }: {
             checked={lowercaseI.value} onBlur={lowercaseI.onBlur} onChange={(event) => lowercaseI.onChange(event.currentTarget.checked)} />
           <FieldLabel htmlFor={lowercaseId}>Usar "i" minúsculo</FieldLabel>
         </Field>
+        <ProfileSelect control={control} name="language" label="Idioma dos rascunhos" options={{ pt: 'Português', en: 'Inglês' }} />
         <TextField control={control} name="tone" label="Tom de voz" maxLength={200} />
         <TextareaField control={control} name="vocabulary" label="Vocabulário e gírias" maxLength={1000} rows={2} />
-        <TextareaField control={control} name="examples" label="Exemplos de estilo (referência, nunca copiados)" maxLength={3000} rows={3} />
         <TextareaField control={control} name="exclusions" label="Exclusões explícitas" maxLength={1500} rows={2} />
         {errors.root?.message && <FieldError>{errors.root.message}</FieldError>}
         {reset.error && <FieldError>{reset.error}</FieldError>}
@@ -160,8 +162,9 @@ const WritingProfileForm = ({ creator, onSuccess }: {
   )
 }
 
-const WritingProfileCard = ({ creators, selectedCreator, onSelect }: {
+const WritingProfileCard = ({ creators, selectedCreator, onSelect, examples }: {
   creators: CreatorWritingProfile[]
+  examples: readonly VoiceExample[]
   selectedCreator: CreatorWritingProfile | null
   onSelect: (id: number | null) => void
 }): ReactNode => {
@@ -196,10 +199,11 @@ const WritingProfileCard = ({ creators, selectedCreator, onSelect }: {
               creator={selectedCreator}
               onSuccess={(message) => setStatus({ personaId: selectedCreator.personaId, message })}
             />
+            <VoiceExamples personaId={selectedCreator.personaId} examples={examples} />
             {status?.personaId === selectedCreator.personaId && <p role="status">{status.message}</p>}
           </>
         )}
-        <p className="text-xs text-muted-foreground">As edições feitas nos rascunhos não são salvas automaticamente como feedback.</p>
+        <p className="text-xs text-muted-foreground">Ao aprovar um rascunho, o texto final vira um exemplo apenas desta criadora.</p>
       </CardContent>
     </Card>
   )
@@ -433,7 +437,7 @@ const ReferenceWorkspace = ({ bookmark, creator }: { bookmark: EditorialBookmark
 )
 
 export const EditorialPage = (): ReactNode => {
-  const { bookmarks, creators } = useLoaderData<EditorialScreen>()
+  const { bookmarks, creators, voiceExamples = [] } = useLoaderData<EditorialScreen>()
   const [creatorId, setCreatorId] = useState<number | null>(null)
   const creator = creators.find(({ personaId }) => personaId === creatorId) ?? null
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -449,7 +453,7 @@ export const EditorialPage = (): ReactNode => {
             bookmarks={bookmarks} selectedId={selectedId} onSelect={setSelectedId}
             onDelete={(id) => setSelectedId((current) => current === id ? null : current)}
           />
-          <WritingProfileCard creators={creators} selectedCreator={creator} onSelect={setCreatorId} />
+          <WritingProfileCard creators={creators} selectedCreator={creator} onSelect={setCreatorId} examples={voiceExamples} />
         </div>
         <Card className="min-w-0">
           <CardHeader><CardTitle><h2>Área editorial</h2></CardTitle></CardHeader>
