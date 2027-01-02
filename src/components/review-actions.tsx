@@ -68,7 +68,7 @@ const NoteReviewForm = ({ draft, perform, close, action, label }: FormProps & {
   return (
     <DialogForm form={form} submitLabel={label}>
       <TextareaField control={form.control} name="note" label="Observação para a criadora" rows={4} />
-      {draft.status === 'needs_check' && <p className="text-sm text-muted-foreground">Rejeitar encerra o acompanhamento aqui. Isso não remove uma publicação que já tenha ocorrido no Instagram.</p>}
+      {draft.status === 'needs_check' && <p className="text-sm text-muted-foreground">Confira primeiro o Instagram e registre a conferência na observação. Uma nova tentativa pode duplicar a publicação. Rejeitar não remove uma publicação do Instagram.</p>}
     </DialogForm>
   )
 }
@@ -131,7 +131,8 @@ export const ReviewActions = ({ draft, onFeedback }: { draft: Draft; onFeedback:
             ? <FormDialog title="Rejeitar rascunho" trigger={<Button variant="outline">Rejeitar</Button>}>{(close) => <NoteReviewForm draft={draft} perform={perform} close={close} action={rejectDraftAction} label="Confirmar rejeição" />}</FormDialog>
             : <ConfirmDialog trigger={<Button variant="outline">Rejeitar</Button>} title="Rejeitar rascunho?" message="O conteúdo não será publicado. O rascunho permanece no histórico." confirmLabel="Confirmar rejeição" action={() => confirm(() => rejectDraftAction(command))} />
         )}
-        {(draft.status === 'failed' || draft.status === 'needs_check') && <ConfirmDialog trigger={<Button variant="outline">Recolocar na fila</Button>} title="Recolocar na fila?" message={draft.status === 'needs_check' ? 'Confira primeiro o Instagram. Se o conteúdo já foi publicado, confirme com o link em vez de tentar novamente. Uma nova tentativa pode duplicar a publicação.' : 'O celular tentará publicar este conteúdo aprovado novamente.'} confirmLabel="Confirmar nova tentativa" action={() => confirm(() => requeueDraftAction(command))} />}
+        {draft.status === 'needs_check' && <FormDialog title="Recolocar na fila" trigger={<Button variant="outline">Recolocar na fila</Button>}>{(close) => <NoteReviewForm draft={draft} perform={perform} close={close} action={requeueDraftAction} label="Confirmar nova tentativa" />}</FormDialog>}
+        {draft.status === 'failed' && <ConfirmDialog trigger={<Button variant="outline">Recolocar na fila</Button>} title="Recolocar na fila?" message="O celular tentará publicar este conteúdo aprovado novamente." confirmLabel="Confirmar nova tentativa" action={() => confirm(() => requeueDraftAction(command))} />}
         {draft.status === 'needs_check' && <FormDialog title="Confirmar como publicado" trigger={<Button>Confirmar como publicado</Button>}>{(close) => <ResolveReviewForm draft={draft} perform={perform} close={close} />}</FormDialog>}
         {isManualDraft(draft) && draft.status === 'ready_for_owner' && (
           <><Button variant="outline" onClick={() => void copy()}>Copiar texto</Button><ConfirmDialog trigger={<Button>Marcar como postado</Button>} title="Já postou no Instagram?" message="Marque somente depois de postar o texto manualmente na conta de destino." confirmLabel="Confirmar postagem manual" action={() => confirm(() => markDraftPostedAction(command))} /></>

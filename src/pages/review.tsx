@@ -1,6 +1,7 @@
 import { AlertCircleIcon, CheckCheckIcon, ClockIcon } from 'lucide-react'
 import { type ReactNode, useId, useState } from 'react'
 import { useLoaderData } from 'react-router'
+import { DraftDryRun, PostCaptures } from '@/components/draft-device-review'
 import { DraftPreview } from '@/components/draft-preview'
 import { NewDraft } from '@/components/new-draft'
 import { Page } from '@/components/page'
@@ -44,7 +45,7 @@ const Schedule = ({ draft }: { draft: Draft }): ReactNode => (
 )
 
 export const ReviewPage = (): ReactNode => {
-  const { drafts, personas, accounts, events, livePublishing } = useLoaderData<ReviewScreen>()
+  const { drafts, personas, accounts, events, livePublishing, captures = [], dryRuns = [] } = useLoaderData<ReviewScreen>()
   const [personaId, setPersonaId] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
@@ -66,6 +67,7 @@ export const ReviewPage = (): ReactNode => {
       <p className="-mt-2 max-w-2xl text-sm text-muted-foreground">Revise os rascunhos de todas as personas. Somente a sua aprovação libera a publicação.</p>
       {!livePublishing && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Publicação ao vivo desligada. Itens aprovados ficam na fila e nada é postado pelo celular.</p>}
       {feedback && <p role={feedback.conflict ? 'alert' : 'status'} className={`rounded-lg border p-3 text-sm ${feedback.conflict ? 'border-destructive/30 bg-destructive/5 text-destructive' : 'bg-muted/40'}`}>{feedback.text}</p>}
+      <PostCaptures personas={personas} accounts={accounts} captures={captures} onCreated={(id) => { setPersonaId(''); setKind(''); setStatus(''); setSelectedId(id) }} />
       <div className="grid items-start gap-5 @3xl/main:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
         <Card className="min-w-0">
           <CardHeader><CardTitle><h2>Fila de revisão</h2></CardTitle></CardHeader>
@@ -116,7 +118,7 @@ export const ReviewPage = (): ReactNode => {
                 {selected.modelTextSource === 'model' ? <details className="rounded-lg bg-muted/40 p-3 text-sm"><summary className="cursor-pointer font-medium">Saída do modelo</summary><p className="mt-2 whitespace-pre-wrap wrap-anywhere">{selected.modelText}</p></details> : <Badge variant="outline">Texto manual</Badge>}
                 <DraftPreview key={'preview:' + selected.id + ':' + selected.revision} draft={selected} handle={handle(selected)} />
                 <ReviewActions key={'actions:' + selected.id + ':' + selected.revision} draft={selected} onFeedback={(text, conflict) => { setSelectedId(selected.id); setFeedback({ text, conflict }) }} />
-                {!isManualDraft(selected) && <div className="space-y-1"><Button variant="outline" disabled>Ensaio até antes de Compartilhar</Button><p className="text-xs text-muted-foreground">O ensaio no celular estará disponível após a configuração do publicador.</p></div>}
+                {!isManualDraft(selected) && <DraftDryRun key={'dry-run:' + selected.id} draft={selected} results={dryRuns.filter(({ draftId }) => draftId === selected.id)} />}
                 <details className="border-t pt-4">
                   <summary className="cursor-pointer text-sm font-semibold">Histórico de alterações</summary>
                   <ol className="mt-3 space-y-3 border-l pl-4">

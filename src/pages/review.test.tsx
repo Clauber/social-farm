@@ -10,6 +10,7 @@ import type { ReviewScreen } from '@/server/screens'
 import { renderAt } from '@/test/render-at'
 
 vi.mock('@/lib/actions', () => ({
+  dryRunDraftAction: vi.fn(), capturePostAction: vi.fn(),
   generateDraftAction: vi.fn(), approveDraftAction: vi.fn(), createDraftAction: vi.fn(), saveOwnerDraftMediaAction: vi.fn(), editDraftAction: vi.fn(), markDraftPostedAction: vi.fn(),
   rejectDraftAction: vi.fn(), requeueDraftAction: vi.fn(), requestDraftChangesAction: vi.fn(),
   resolveDraftPublishedAction: vi.fn(), submitDraftAction: vi.fn(), withdrawDraftApprovalAction: vi.fn(),
@@ -238,9 +239,12 @@ it.each(['failed', 'needs_check'] as const)('requeues a %s draft only after conf
   expect(screen.getAllByText(draft.error).length).toBeGreaterThan(0)
   click('Recolocar na fila')
   expect(actions.requeueDraftAction).not.toHaveBeenCalled()
-  if (status === 'needs_check') expect(screen.getByText(/Uma nova tentativa pode duplicar/)).toBeVisible()
+  if (status === 'needs_check') {
+    expect(screen.getByText(/Uma nova tentativa pode duplicar/)).toBeVisible()
+    input('Observação para a criadora', 'Conferi o Instagram e não foi publicado.')
+  }
   click('Confirmar nova tentativa')
-  await expectAction(vi.mocked(actions.requeueDraftAction), draft)
+  await expectAction(vi.mocked(actions.requeueDraftAction), draft, status === 'needs_check' ? { note: 'Conferi o Instagram e não foi publicado.' } : {})
   await waitFor(() => expect(queue().getByText('Na fila')).toBeVisible())
 })
 
@@ -369,12 +373,12 @@ it('requires a Reel video and shows an upload failure without creating the draft
   expect(actions.createDraftAction).not.toHaveBeenCalled()
 })
 
-it('shows that live publication is off and keeps the dry-run slot disabled', async () => {
+it('shows that live publication is off and enables a queued dry run', async () => {
   seed('photo', 'queued')
   show()
   expect(await screen.findByRole('note')).toHaveTextContent('Publicação ao vivo desligada. Itens aprovados ficam na fila')
   expect(queue().getByText('Não publica enquanto estiver desligada')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Ensaio até antes de Compartilhar' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Ensaio até antes de Compartilhar' })).toBeEnabled()
 })
 
 it.each(['comment', 'reply'] as const)('approves a manual %s without scheduling or phone controls', async (kind) => {
@@ -426,4 +430,60 @@ it('uses the quoted comment to generate a reply and shows model errors without a
   expect(actions.generateDraftAction).toHaveBeenCalledWith({ personaId: 1, request: { kind: 'reply', context: { ourPost: 'Nosso jardim em casa.', comment: 'Como cuidar do manjericão?' } } })
   expect(screen.queryByText('Saída do modelo')).toBeNull()
   expect(actions.createDraftAction).not.toHaveBeenCalled()
+})
+
+it('runs a queued dry run and reloads its screenshot, caption and AI label evidence', async () => {
+  const draft = seed('photo', 'queued')
+  const receipt = {
+    id: 1, draftId: draft.id, revision: draft.revision, createdAt: 1700000001,
+    captionReadback: 'Café 🌈\nSegunda linha.', aiLabel: { offered: true, checked: true },
+    stopScreen: 'post-caption', screenshot: 'drafts/1/receipt.png', stopReason: null,
+    cleanup: { discarded: true, mediaDeleted: true, closed: true },
+  }
+  vi.mocked(actions.dryRunDraftAction).mockImplementation(async () => { data.dryRuns = [receipt]; return success(receipt) })
+  show()
+  await screen.findByRole('button', { name: 'Ensaio até antes de Compartilhar' })
+  click('Ensaio até antes de Compartilhar')
+  await expectAction(vi.mocked(actions.dryRunDraftAction), draft)
+  expect(await screen.findByAltText('Tela do ensaio antes de Compartilhar')).toHaveAttribute('src', '/media/drafts/1/receipt.png')
+  expect(screen.getByText('Rótulo de IA: ativado e conferido')).toBeVisible()
+  expect(screen.getByText(/Legenda lida: Café/)).toHaveTextContent('Segunda linha.')
+  expect(queue().getByText('Na fila')).toBeVisible()
+})
+
+it('shows a stopped dry run and leaves drafts without approval disabled', async () => {
+  const draft = seed()
+  data.dryRuns = [{
+    id: 1, draftId: draft.id, revision: draft.revision, createdAt: 1700000001,
+    captionReadback: null, aiLabel: null, stopScreen: null, screenshot: null,
+    stopReason: 'A tela mudou antes de Compartilhar.', cleanup: { discarded: false, mediaDeleted: true, closed: true },
+  }]
+  show()
+  expect(await screen.findByRole('button', { name: 'Ensaio até antes de Compartilhar' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByText('A tela mudou antes de Compartilhar.')).toBeVisible()
+  expect(screen.getByText(/A limpeza não foi confirmada/)).toBeVisible()
+})
+
+it('captures the selected public post and starts a linked manual comment draft', async () => {
+  const capture = { id: 7, personaId: 1, accountId: 1, url: 'https://www.instagram.com/p/SYNTHETIC/',
+    caption: 'Legenda pública sintética.', comments: ['nina.test commented: Gostei.'], screenshot: 'drafts/1/capture.png', capturedAt: 1700000001 }
+  vi.mocked(actions.capturePostAction).mockImplementation(async () => { data.captures = [capture]; return success(capture) })
+  show()
+  await screen.findByRole('button', { name: 'Revisar post' })
+  click('Revisar post')
+  input('URL do post a revisar', capture.url)
+  click('Capturar post')
+  await waitFor(() => expect(actions.capturePostAction).toHaveBeenCalledWith({ personaId: 1, accountId: 1, url: capture.url }))
+  const summary = await screen.findByText('Ana · Captura #7')
+  fireEvent.click(summary)
+  expect(screen.getByAltText('Captura do post #7')).toHaveAttribute('src', '/media/drafts/1/capture.png')
+  expect(screen.getByText('nina.test commented: Gostei.')).toBeVisible()
+  click('Preparar comentário')
+  input('Texto do comentário', 'Comentário para copiar.')
+  click('Criar comentário para revisão')
+  await waitFor(() => expect(actions.createDraftAction).toHaveBeenCalledWith(expect.objectContaining({
+    personaId: 1, accountId: 1,
+    content: { kind: 'comment', payload: { targetPostUrl: capture.url, captureId: 7, body: 'Comentário para copiar.' } },
+  })))
+  expect(await screen.findByText('Comentário para copiar.', { selector: 'p.line-clamp-2' })).toBeVisible()
 })
