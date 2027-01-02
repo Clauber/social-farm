@@ -152,7 +152,7 @@ const LONG_SILENCE_MS = 10 * 60_000
 /** Passado este tempo, continuar de onde parou não faria sentido: a conta recomeça do zero. */
 const RESUME_WINDOW_MS = 2 * 3600_000
 
-const isAlive = (pid: number): boolean => {
+export const isAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
     return true
@@ -199,7 +199,9 @@ const withElapsed = (job: PhoneJob): PhoneProgress | undefined => {
 }
 
 export const latestBatch = (): PhoneBatch | null => {
-  const row = db().prepare('SELECT * FROM phone_batches ORDER BY rowid DESC LIMIT 1').get()
+  // Uma reserva editorial não tem contas: encerrada, ela não pode esconder a última fila de aquecimento.
+  const row = db().prepare(`SELECT * FROM phone_batches WHERE active=1 OR json_array_length(payload,'$.jobs')>0
+    ORDER BY rowid DESC LIMIT 1`).get()
   if (!row) return null
   const batch: PhoneBatch = JSON.parse(String(row.payload))
   // As filas antigas eram do TikTok, rodavam no Codex, usavam uma única duração e só conheciam o iPhone padrão.
@@ -233,6 +235,7 @@ export const latestBatch = (): PhoneBatch | null => {
       if (current) current.detail = 'A execução parou sem aviso. Retome para continuar.'
       batch.active = false
       save(batch)
+      if (!batch.jobs.length) return latestBatch()
     }
   }
   batch.resumable = !batch.active && batch.jobs.some((j) => j.status !== 'done' && !j.progress?.warning)

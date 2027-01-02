@@ -5,6 +5,7 @@ import type { Platform } from '@/lib/platform'
 import type { DryRunResult, PostCapture } from '@/lib/post-capture'
 import type { WarmupRule } from '@/lib/types'
 import type { WarmupState } from '@/lib/warmup'
+import { publisherLive, targetFor } from '@/server/device-publisher'
 import { connectedDevices, matchDevices } from '@/server/devices'
 import { phoneAccount } from '@/server/iphone-runner'
 import { type Navigation, getNavigation } from '@/server/navigation'
@@ -22,6 +23,8 @@ export interface ReviewScreen {
   events: Record<number, DraftHistoryEvent[]>
   captures?: PostCapture[]
   dryRuns?: DryRunResult[]
+  /** Itens na fila que o publicador pula porque a conta não tem um Android. */
+  missingDevice?: number[]
 }
 
 export const reviewScreen = (personaIds: readonly number[]): ReviewScreen => {
@@ -31,7 +34,8 @@ export const reviewScreen = (personaIds: readonly number[]): ReviewScreen => {
     drafts,
     captures: listPostCaptures(personaIds),
     dryRuns: listDraftDryRuns(personaIds),
-    livePublishing: process.env.SOCIAL_FARM_LIVE_PUBLISH === '1',
+    livePublishing: publisherLive(),
+    missingDevice: drafts.filter((draft) => draft.status === 'queued' && !targetFor(draft.personaId, draft.accountId)).map(({ id }) => id),
     personas: listPersonas().filter(({ id }) => allowed.has(id)).map(({ id, name }) => ({ id, name })),
     accounts: listAccounts().filter(({ personaId }) => allowed.has(personaId)).filter(({ platform }) => platform === 'instagram').map(({ id, personaId, handle }) => ({ id, personaId, handle })),
     events: Object.fromEntries(drafts.map(({ id }) => [id, listDraftEvents(personaIds, id)])),

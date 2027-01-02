@@ -381,6 +381,17 @@ it('shows that live publication is off and enables a queued dry run', async () =
   expect(screen.getByRole('button', { name: 'Ensaio até antes de Compartilhar' })).toBeEnabled()
 })
 
+it('flags only the queued draft the publisher skips for a missing Android', async () => {
+  data.livePublishing = true
+  const skipped = seed('photo', 'queued')
+  seed('reel', 'queued')
+  data.missingDevice = [skipped.id]
+  show()
+  await screen.findByRole('list', { name: 'Rascunhos' })
+  expect(queue().getAllByText('Não publica sem o Android da conta')).toHaveLength(1)
+  expect(within(screen.getByRole('button', { name: `Revisar Foto #${skipped.id} de Ana` })).getByText('Não publica sem o Android da conta')).toBeVisible()
+})
+
 it.each(['comment', 'reply'] as const)('approves a manual %s without scheduling or phone controls', async (kind) => {
   const draft = seed(kind)
   show()

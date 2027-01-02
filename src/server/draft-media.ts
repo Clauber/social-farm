@@ -9,7 +9,6 @@ import { mediaDir } from '@/server/paths'
 
 export const DRAFT_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 export const DRAFT_VIDEO_MAX_BYTES = 40 * 1024 * 1024
-export const EDITORIAL_BODY_MAX_BYTES = 56 * 1024 * 1024
 const MEDIA_ID = /^drafts\/([1-9]\d*)\/([0-9a-f-]{36})\.(jpg|png|webp|mp4|mov)$/
 
 /** The publisher must use this resolver with the draft's persona and media type. */

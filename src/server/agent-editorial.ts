@@ -1,7 +1,7 @@
 import { type Draft, draftFailure, validateDraftContent } from '@/lib/drafts'
 import { success } from '@/lib/result'
 import { selectVoiceExamples } from '@/lib/voice'
-import { editorialInputs, editorialScopeSchema, type EditorialOperation } from '@/schemas/agent-editorial'
+import { editorialInputs, editorialScopeSchema, type EditorialOperation, type EditorialScope } from '@/schemas/agent-editorial'
 import { uploadDraftMedia, validateDraftMedia } from '@/server/draft-media'
 import { getPostCapture, listPostCaptures, applyDraftEvent, createDraft, getAccount, getCreatorWritingProfile, getDraft, getPersona, listAccounts, listDraftEvents, listDrafts, listVoiceExamples, updateDraft } from '@/server/store'
 
@@ -17,13 +17,11 @@ const ownsAccount = (personaId: number, accountId: number | null) => {
   return account?.personaId === personaId && account.platform === 'instagram'
 }
 
-export const agentEditorial = async (operation: string, envelope: unknown) => {
+/** `trustedScope` must come from an authenticated caller boundary, never from the request body. No such boundary exists yet, so no route calls this. */
+export const agentEditorial = async (trustedScope: EditorialScope, operation: string, body: unknown) => {
   if (!Object.hasOwn(editorialInputs, operation)) return draftFailure('forbidden', 'Ação não permitida.')
-  if (!envelope || typeof envelope !== 'object' || !('scope' in envelope) || !('input' in envelope)
-    || Object.keys(envelope).some((key) => key !== 'scope' && key !== 'input'))
-    return draftFailure('validation', 'Informe o escopo e os dados da ação.')
-  const scope = editorialScopeSchema.safeParse(envelope.scope)
-  const fields = editorialInputs[operation as EditorialOperation].safeParse(envelope.input)
+  const scope = editorialScopeSchema.safeParse(trustedScope)
+  const fields = editorialInputs[operation as EditorialOperation].safeParse(body)
   if (!scope.success || !fields.success) return draftFailure('validation', 'Escopo ou dados inválidos.')
   const input = fields.data
   const { personaId } = input

@@ -10,6 +10,7 @@ vi.stubEnv('UGC_DATA_DIR', dir)
 const store = await import('@/server/store')
 const { getDb } = await import('@/server/db')
 const { app } = await import('@/server/app')
+const { agentEditorial } = await import('@/server/agent-editorial')
 const { resolveDraftMedia, saveDraftMedia, DRAFT_IMAGE_MAX_BYTES, DRAFT_VIDEO_MAX_BYTES } = await import('@/server/draft-media')
 const { mediaDir } = await import('@/server/paths')
 const value = <T>(result: Result<T>): T => {
@@ -24,14 +25,8 @@ const scope = { agentId: 'vee-test', personaIds: [a] }
 const comment: DraftContent = { kind: 'comment', payload: { targetPostUrl: 'https://example.com/post/1', body: 'A draft' } }
 let key = 0
 const createInput = (extra = {}) => ({ personaId: a, accountId: accountA, content: comment, idempotencyKey: `key-${++key}`, ...extra })
-const call = async (operation: string, input: unknown, providedScope = scope) => {
-  const response = await app.request(`http://localhost/api/agent/editorial/${operation}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-social-farm-agent': 'editorial' },
-    body: JSON.stringify({ scope: providedScope, input }),
-  })
-  expect(response.status).toBe(200)
-  return response.json()
-}
+// Synthetic agents reach the workflow only in-process, with a scope the test trusts. No HTTP route accepts a scope.
+const call = (operation: string, input: unknown, providedScope = scope): Promise<Result<unknown>> => agentEditorial(providedScope, operation, input)
 const create = async (extra = {}) => value(await call('create', createInput(extra))) as { draft: Draft }
 const png = Buffer.alloc(33)
 png.write('\x89PNG\r\n\x1a\n', 0, 'binary')
@@ -203,10 +198,17 @@ describe('editorial refusals', () => {
     expect(store.applyDraftEvent([a], draft.id, draft.revision, event, { role: 'agent', id: 'vee-test' })).toMatchObject({ ok: false, code: 'forbidden' })
   })
 
-  it('refuses the owner browser path and malformed JSON', async () => {
-    const request = { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ scope, input: { personaId: a } }) }
-    expect((await app.request('http://localhost/api/agent/editorial/list', request)).status).toBe(403)
-    expect((await app.request('http://localhost/api/agent/editorial/list', { ...request, headers: { 'x-social-farm-agent': 'editorial' }, body: '{' })).status).toBe(400)
+  it.each(['list', 'get', 'create', 'update', 'submit', 'withdraw', 'voice', 'captures', 'capture', 'upload'])('keeps the HTTP %s route closed whatever identity the body claims', async (operation) => {
+    const before = store.listDrafts([a, b])
+    const claimed = { agentId: 'vee-test', personaIds: [a, b] }
+    for (const headers of [{ 'x-social-farm-agent': 'editorial' }, { 'sec-fetch-site': 'same-origin' }, {}] as Record<string, string>[]) {
+      for (const body of [JSON.stringify({ scope: claimed, input: createInput({ personaId: b, accountId: accountB }) }), '{']) {
+        const response = await app.request(`http://localhost/api/agent/editorial/${operation}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
+        expect(response.status).toBe(403)
+      }
+    }
+    expect((await app.request(`http://localhost/api/agent/editorial/${operation}`)).status).toBe(403)
+    expect(store.listDrafts([a, b])).toEqual(before)
   })
 })
 

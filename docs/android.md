@@ -36,3 +36,12 @@ Para ver o que a ponte enxerga, pare a fila e rode os comandos abaixo com o núm
 node scripts/android.mjs --serial SERIAL read
 node scripts/android.mjs --serial SERIAL close
 ```
+
+## Publicação no Instagram
+
+A publicação ao vivo roda só no publicador, um processo separado do painel, e começa desligada. Para ligar, abra o publicador com `SOCIAL_FARM_LIVE_PUBLISH=1 pnpm publisher`. O aviso da tela **Revisão** mostra o que o publicador aberto anunciou. A variável no painel não liga nada. Sem publicador aberto, a tela mostra a publicação desligada.
+
+- O publicador segue a ordem de aprovação. Um item cuja conta não tem Android aparece com **Não publica sem o Android da conta** e não segura os outros.
+- Se o publicador parar no meio de uma tentativa, ele a encerra quando voltar e o aparelho estiver livre. Interrompida antes de **Compartilhar**, ela vira falha. Depois de **Compartilhar**, pede conferência no Instagram.
+- Comentários e respostas nunca saem pelo celular. O dono copia o texto e marca como postado.
+- A API de agentes (`/api/agent/editorial/*`) está fechada e responde 403. Nada no painel autentica qual agente chama nem quais personas ele pode usar, e o escopo enviado no corpo não vale como prova. Os testes chamam `agentEditorial` direto, no mesmo processo. Abra a API só depois de existir um canal autenticado que defina o escopo.

@@ -590,9 +590,9 @@ export const applyDraftEvent = (
   return success(updated)
 })
 
-export const recoverPublishing = (now: number, leaseCutoff = now - 15 * 60): number[] => inTransaction(() => {
-  const drafts = getDb().prepare(`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE status = 'publishing'
-    AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY id`).all(leaseCutoff) as DraftRow[]
+/** Só quem segura o aparelho pode chamar: nessa hora, nenhuma tentativa em publicação tem dono vivo. */
+export const recoverPublishing = (now: number): number[] => inTransaction(() => {
+  const drafts = getDb().prepare(`SELECT ${DRAFT_COLUMNS} FROM drafts WHERE status = 'publishing' ORDER BY id`).all() as DraftRow[]
   return drafts.map((row) => {
     const draft = toDraft(row)
     const recovered = recoverDraft(draft)
@@ -655,6 +655,11 @@ export const releaseEditorialPhone = (id: string, payload: string): void => {
   getDb().prepare('UPDATE phone_batches SET active=0, heartbeat=?, payload=? WHERE id=? AND active=1')
     .run(Date.now(), payload, id)
 }
+export const recordPublisherWorker = (pid: number, live: boolean): void => {
+  getDb().prepare('INSERT OR REPLACE INTO publisher_workers (pid, live) VALUES (?, ?)').run(pid, Number(live))
+}
+export const listLivePublisherPids = (): number[] =>
+  all<{ pid: number }>('SELECT pid FROM publisher_workers WHERE live = 1').map(({ pid }) => pid)
 
 export const getWarmupRule = (): WarmupRule => {
   const rule = one<WarmupRule>('SELECT days, minutes, pause_days AS pauseDays FROM warmup_rule WHERE id = 1')

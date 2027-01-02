@@ -1,11 +1,8 @@
 import { type Context, Hono } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
 import { decodeArguments } from '@/lib/action-body'
 import { readPeriod, toDays } from '@/lib/filters'
 import type { Result } from '@/lib/result'
 import * as actions from '@/server/actions'
-import { agentEditorial } from '@/server/agent-editorial'
-import { EDITORIAL_BODY_MAX_BYTES } from '@/server/draft-media'
 import { postWarmup } from '@/server/routes/aquecimentos'
 import { getPhone, getPhoneLog, getPhoneScreen, postPhone } from '@/server/routes/iphone'
 import { getMedia } from '@/server/routes/media'
@@ -30,16 +27,8 @@ app.use(async ({ req }, next) => {
   await next()
 })
 
-app.use('/api/agent/editorial/*', async ({ req }, next) => {
-  // The Unix-socket gate strips this header from owner requests and sets it only on agent routes.
-  if (req.header('x-social-farm-agent') !== 'editorial') return reject(403, 'Acesso de agente necessário.')
-  await next()
-})
-app.post('/api/agent/editorial/:operation', bodyLimit({ maxSize: EDITORIAL_BODY_MAX_BYTES }), async ({ req }) => {
-  let input: unknown
-  try { input = await req.json() } catch { return reject(400, 'JSON inválido.') }
-  return Response.json(await agentEditorial(req.param('operation'), input))
-})
+// Nada autentica quem chama nem quais personas pode usar, então a API de agentes fica fechada. Veja docs/android.md.
+app.all('/api/agent/editorial/*', () => reject(403, 'A API de agentes está fechada.'))
 
 app.get('/api/telas/painel', () => screen(panelScreen()))
 app.get('/api/telas/inicio', (context) => screen(homeScreen(daysOf(context))))

@@ -45,7 +45,7 @@ const Schedule = ({ draft }: { draft: Draft }): ReactNode => (
 )
 
 export const ReviewPage = (): ReactNode => {
-  const { drafts, personas, accounts, events, livePublishing, captures = [], dryRuns = [] } = useLoaderData<ReviewScreen>()
+  const { drafts, personas, accounts, events, livePublishing, captures = [], dryRuns = [], missingDevice = [] } = useLoaderData<ReviewScreen>()
   const [personaId, setPersonaId] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
@@ -88,6 +88,7 @@ export const ReviewPage = (): ReactNode => {
                       <p className="line-clamp-2 text-sm wrap-anywhere">{draft.finalText || 'Sem legenda'}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2"><Schedule draft={draft} /><span className="text-xs text-muted-foreground">{reviewActor(draft.createdBy)}</span></div>
                       {draft.status === 'queued' && !livePublishing && <Badge variant="outline">Não publica enquanto estiver desligada</Badge>}
+                      {missingDevice.includes(draft.id) && <Badge variant="outline">Não publica sem o Android da conta</Badge>}
                       {draft.error && <p className="line-clamp-2 text-xs text-destructive wrap-anywhere">{draft.error}</p>}
                     </button>
                   </li>

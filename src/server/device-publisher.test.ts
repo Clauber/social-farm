@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -16,7 +17,7 @@ for (const [index, sql] of MIGRATIONS.slice(0, 8).entries()) old.exec(`${sql}; P
 old.prepare('INSERT INTO personas (id,name,about,created_at) VALUES (800,?,?,1)').run('preserved@example.com', 'migration fixture')
 old.close()
 const store = await import('@/server/store')
-const { runDraftDevice, publishNextDraft, capturePost, sanitisePublisherError, recoverPublisherAtStart } = await import('@/server/device-publisher')
+const { runDraftDevice, publishNextDraft, capturePost, sanitisePublisherError, recoverAbandonedClaims } = await import('@/server/device-publisher')
 const { latestBatch, withEditorialPhone } = await import('@/server/iphone-runner')
 const { agentEditorial } = await import('@/server/agent-editorial')
 const { saveDraftMedia, resolveDraftMedia } = await import('@/server/draft-media')
@@ -43,10 +44,10 @@ beforeEach(() => {
   accountId = store.insertAccount(personaId, `synthetic.${counter}`, 'instagram', deviceId)
 })
 afterAll(() => { getDb().close(); vi.unstubAllEnvs(); rmSync(folder, { recursive: true, force: true }) })
-const queued = async (): Promise<Draft> => {
+const queued = async (account = accountId): Promise<Draft> => {
   const media = value(await saveDraftMedia(personaId, png, 'image/png'))
   let draft = value(store.createDraft([personaId], {
-    personaId, accountId, idempotencyKey: `key-${++counter}`,
+    personaId, accountId: account, idempotencyKey: `key-${++counter}`,
     content: { kind: 'photo', payload: { caption, media: [{ id: media.id, type: 'image' }] } },
   }, owner))
   draft = value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'submit', owner))
@@ -72,11 +73,16 @@ const fake = (draft: Draft, overrides: Partial<InstagramDevice> = {}) => {
   const run = (mode: 'dry-run' | 'live' = 'dry-run', revision = draft.revision) => runDraftDevice(personaId, draft.id, revision, mode, factory)
   return { calls, phone, factory, run }
 }
+const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid
+const editorialReservation = (id: string) =>
+  ({ id, created: Date.now(), minutes: 0, prompt: 'editorial', agent: 'codex', jobs: [], active: true, stopping: false, pid: deadPid() })
+// The publisher scans every persona, so queue tests start without drafts left queued by earlier tests.
+const emptyQueue = () => getDb().prepare("UPDATE drafts SET status = 'rejected' WHERE status = 'queued'").run()
 
 describe('device publisher and captures', () => {
-  it('appends migration 9 and preserves version-8 records', () => {
-    expect(MIGRATIONS).toHaveLength(9)
-    expect(getDb().prepare('PRAGMA user_version').get()?.user_version).toBe(9)
+  it('appends migrations 9 and 10 and preserves version-8 records', () => {
+    expect(MIGRATIONS).toHaveLength(10)
+    expect(getDb().prepare('PRAGMA user_version').get()?.user_version).toBe(10)
     expect(store.getPersona(800)?.name).toBe('preserved@example.com')
     expect(getDb().prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
@@ -199,8 +205,11 @@ describe('device publisher and captures', () => {
       expect(await f.run()).toMatchObject({ ok: false, error: sanitisePublisherError(Error('device_busy')) })
       expect(await capturePost(personaId, accountId, 'https://instagram.com/p/SYNTHETIC/', f.factory)).toMatchObject({ ok: false })
       expect(f.calls).toEqual([])
-      await expect(recoverPublisherAtStart()).rejects.toThrow('device_busy')
+      const claimed = value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'busy-recovery' }))
+      await expect(recoverAbandonedClaims()).rejects.toThrow('device_busy')
+      expect(store.getDraft([personaId], draft.id)).toEqual(claimed)
     } finally { db.prepare('UPDATE phone_batches SET active=0, payload=? WHERE id=?').run(JSON.stringify({ ...payload, active: false }), payload.id) }
+    expect(await recoverAbandonedClaims()).toEqual([draft.id])
   })
 
   it('holds the queue reservation through cleanup', async () => {
@@ -210,18 +219,94 @@ describe('device publisher and captures', () => {
       await expect(withEditorialPhone(async () => true)).rejects.toThrow('device_busy')
     } })
     value(await f.run())
-    expect(latestBatch()?.active).toBe(false)
+    expect(latestBatch()?.active).toBeFalsy()
+    expect(await withEditorialPhone(async () => true)).toBe(true)
   })
 
-  it('recovers only expired claims at worker startup', async () => {
+  it('recovers a claim abandoned seconds ago and does nothing twice', async () => {
     const draft = await queued()
-    const claimed = value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'lease-test' }))
-    const now = nowInSeconds()
-    expect(await recoverPublisherAtStart(now)).toEqual([])
-    getDb().prepare('UPDATE drafts SET claimed_at=? WHERE id=?').run(now - 901, claimed.id)
-    expect(await recoverPublisherAtStart(now)).toEqual([claimed.id])
+    const claimed = value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'restart-test' }))
+    expect(claimed.claimedAt).toBeGreaterThan(nowInSeconds() - 60)
+    expect(await recoverAbandonedClaims()).toEqual([claimed.id])
+    expect(store.getDraft([personaId], draft.id)).toMatchObject({ status: 'failed', error: 'interrupted before Share' })
+    expect(await recoverAbandonedClaims()).toEqual([])
+  })
+
+  it('keeps a claim while its worker holds the phone and recovers it once the reservation ends', async () => {
+    const draft = await queued()
+    await withEditorialPhone(async () => {
+      value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'live-holder' }))
+      await expect(recoverAbandonedClaims()).rejects.toThrow('device_busy')
+      expect(store.getDraft([personaId], draft.id)?.status).toBe('publishing')
+    })
+    expect(await recoverAbandonedClaims()).toEqual([draft.id])
+  })
+
+  it('waits out the reservation of a worker that just crashed, then recovers its claim', async () => {
+    const draft = await queued()
+    value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'crashed-holder' }))
+    const crashed = editorialReservation('crashed-holder')
+    getDb().prepare('INSERT INTO phone_batches VALUES (?,1,?,?)').run(crashed.id, Date.now(), JSON.stringify(crashed))
+    await expect(recoverAbandonedClaims()).rejects.toThrow('device_busy')
+    getDb().prepare('UPDATE phone_batches SET heartbeat=? WHERE id=?').run(Date.now() - 31_000, crashed.id)
+    expect(await recoverAbandonedClaims()).toEqual([draft.id])
     expect(store.getDraft([personaId], draft.id)?.status).toBe('failed')
-    expect(await recoverPublisherAtStart(now)).toEqual([])
+  })
+
+  it('recovers an abandoned claim when the worker process starts', async () => {
+    const draft = await queued()
+    value(store.applyDraftEvent([personaId], draft.id, draft.revision, 'claim', system, undefined, { deviceId, attemptId: 'worker-restart' }))
+    const worker = spawnSync(process.execPath, ['scripts/editorial-worker.mjs', '--once'], {
+      env: { ...process.env, UGC_DATA_DIR: folder, SOCIAL_FARM_LIVE_PUBLISH: '0' }, encoding: 'utf8', timeout: 30_000,
+    })
+    expect(worker.status).toBe(0)
+    expect(store.getDraft([personaId], draft.id)?.status).toBe('failed')
+  })
+
+  it('keeps the last warm-up batch resumable after finished and crashed editorial reservations', async () => {
+    const warmup = { id: 'warmup-to-resume', created: Date.now(), minutes: 5, prompt: 'Aquecer', agent: 'codex', active: false, stopping: false,
+      jobs: [{ id: 'warmup-job', accountId, platform: 'instagram', handle: `synthetic.${counter}`, minutes: 5, status: 'stopped', detail: '',
+        device: { id: deviceId, name: 'Synthetic Android', system: 'android', serial: `test-${counter}` } }] }
+    getDb().prepare('INSERT INTO phone_batches VALUES (?,0,?,?)').run(warmup.id, Date.now(), JSON.stringify(warmup))
+    expect(latestBatch()).toMatchObject({ id: warmup.id, resumable: true })
+    value(await fake(await queued()).run())
+    expect(latestBatch()).toMatchObject({ id: warmup.id, active: false, resumable: true })
+    const crashed = editorialReservation('crashed-dry-run')
+    getDb().prepare('INSERT INTO phone_batches VALUES (?,1,?,?)').run(crashed.id, Date.now() - 31_000, JSON.stringify(crashed))
+    expect(latestBatch()).toMatchObject({ id: warmup.id, active: false, resumable: true })
+  })
+
+  it('publishes the oldest due draft first and skips only the draft whose account has no Android', async () => {
+    vi.stubEnv('SOCIAL_FARM_LIVE_PUBLISH', '1')
+    emptyQueue()
+    const first = await queued()
+    const second = await queued()
+    const orphan = await queued(store.insertAccount(personaId, `synthetic.bare.${counter}`, 'instagram'))
+    const f = fake(first)
+    expect(await publishNextDraft(f.factory)).toMatchObject({ ok: true, value: { id: first.id, status: 'published' } })
+    expect(await publishNextDraft(f.factory)).toMatchObject({ ok: true, value: { id: second.id, status: 'published' } })
+    expect(await publishNextDraft(f.factory)).toBeNull()
+    expect(store.getDraft([personaId], orphan.id)).toEqual(orphan)
+    expect(reviewScreen([personaId]).missingDevice).toEqual([orphan.id])
+  })
+
+  it('shows live publishing only while a running worker advertises it', async () => {
+    emptyQueue()
+    getDb().exec('DELETE FROM publisher_workers')
+    vi.stubEnv('SOCIAL_FARM_LIVE_PUBLISH', '1')
+    expect(reviewScreen([personaId]).livePublishing).toBe(false)
+    store.recordPublisherWorker(deadPid(), true)
+    expect(reviewScreen([personaId]).livePublishing).toBe(false)
+    const draft = await queued()
+    const f = fake(draft)
+    const factory: InstagramDeviceFactory = async (...args) => {
+      expect(reviewScreen([personaId]).livePublishing).toBe(true)
+      return f.factory(...args)
+    }
+    expect(await publishNextDraft(factory)).toMatchObject({ ok: true, value: { id: draft.id, status: 'published' } })
+    vi.stubEnv('SOCIAL_FARM_LIVE_PUBLISH', '0')
+    expect(await publishNextDraft(f.factory)).toBeNull()
+    expect(reviewScreen([personaId]).livePublishing).toBe(false)
   })
 
   it('captures only the explicitly selected post, closes the app, and exposes scoped read routes', async () => {
@@ -231,9 +316,9 @@ describe('device publisher and captures', () => {
     expect(capture).toMatchObject({ personaId, accountId, url: 'https://www.instagram.com/p/SYNTHETIC/', caption: 'Synthetic public post.', comments: ['nina.test commented: Nice.'] })
     expect(f.calls).toEqual(['factory', 'capture', 'close'])
     expect(reviewScreen([personaId]).captures).toEqual([capture])
-    const envelope = { scope: { agentId: 'vee-test', personaIds: [personaId] }, input: { personaId, captureId: capture.id } }
-    expect(await agentEditorial('capture', envelope)).toEqual({ ok: true, value: { capture } })
-    expect(await agentEditorial('capture', { ...envelope, input: { personaId: 800, captureId: capture.id } })).toMatchObject({ ok: false, code: 'not_found' })
+    const scope = { agentId: 'vee-test', personaIds: [personaId] }
+    expect(await agentEditorial(scope, 'capture', { personaId, captureId: capture.id })).toEqual({ ok: true, value: { capture } })
+    expect(await agentEditorial(scope, 'capture', { personaId: 800, captureId: capture.id })).toMatchObject({ ok: false, code: 'not_found' })
     expect(store.getPostCapture([800], capture.id)).toBeNull()
     const comment = value(store.createDraft([personaId], { personaId, accountId, idempotencyKey: 'capture-comment',
       content: { kind: 'comment', payload: { body: 'An owner-copy draft.', targetPostUrl: capture.url, captureId: capture.id } } }, owner))

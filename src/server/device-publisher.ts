@@ -6,14 +6,15 @@ import type { DryRunResult, PostCapture } from '@/lib/post-capture'
 import { success } from '@/lib/result'
 import { nowInSeconds } from '@/lib/dates'
 import { resolveDraftMedia, saveDraftMedia } from '@/server/draft-media'
-import { withEditorialPhone } from '@/server/iphone-runner'
+import { isAlive, withEditorialPhone } from '@/server/iphone-runner'
 import { createInstagramDevice, type DeviceDraft, type InstagramDeviceFactory } from '@/server/instagram-device'
-import { applyDraftEvent, getAccount, getDevice, getDraft, listDrafts, listPersonas, recordDraftDryRun, recoverPublishing, savePostCapture } from '@/server/store'
+import { applyDraftEvent, getAccount, getDevice, getDraft, listDrafts, listLivePublisherPids, listPersonas, recordDraftDryRun, recordPublisherWorker, recoverPublishing, savePostCapture } from '@/server/store'
 // @ts-expect-error Pure validation shared with the Node bridge.
 import { instagramPostUrl } from '../../scripts/instagram.mjs'
 
 export const livePublishingEnabled = () => process.env.SOCIAL_FARM_LIVE_PUBLISH === '1'
-export const PUBLISH_CLAIM_LEASE_SECONDS = 15 * 60
+// shortcut: a dead publisher whose pid the system reused still reads as live, which only overstates publishing; record the process start time if that misleads owners.
+export const publisherLive = (): boolean => listLivePublisherPids().some(isAlive)
 const messages: Record<string, string> = {
   device_busy: 'O aparelho está em uma sessão ou fila. Aguarde o término.',
   device_lease_lost: 'A reserva do aparelho foi encerrada. Confira o Instagram.',
@@ -32,7 +33,7 @@ const messages: Record<string, string> = {
 export const sanitisePublisherError = (error: unknown): string =>
   messages[error instanceof Error ? error.message : ''] ?? 'O aparelho não confirmou a operação. Confira o Instagram antes de tentar novamente.'
 const isDeviceDraft = (draft: Draft): draft is DeviceDraft => ['photo', 'carousel', 'reel', 'story'].includes(draft.kind)
-const targetFor = (personaId: number, accountId: number | null): { device: Device; handle: string } | null => {
+export const targetFor = (personaId: number, accountId: number | null): { device: Device; handle: string } | null => {
   const account = accountId === null ? null : getAccount(accountId)
   const device = account?.deviceId == null ? null : getDevice(account.deviceId)
   return account?.personaId === personaId && account.platform === 'instagram' && device?.system === 'android' && device.serial
@@ -176,12 +177,18 @@ export const capturePost = async (
   } catch (error) { return draftFailure('conflict', sanitisePublisherError(error)) }
 }
 
-export const recoverPublisherAtStart = (now = nowInSeconds()) =>
-  withEditorialPhone(async () => recoverPublishing(now, now - PUBLISH_CLAIM_LEASE_SECONDS))
+const allPersonaIds = () => listPersonas().map(({ id }) => id)
+
+// Claims happen only while the phone is reserved, so whoever holds the reservation knows every publishing claim is abandoned.
+export const recoverAbandonedClaims = async (now = nowInSeconds()): Promise<number[]> =>
+  listDrafts(allPersonaIds(), { statuses: ['publishing'] }).length ? withEditorialPhone(async () => recoverPublishing(now)) : []
 
 export const publishNextDraft = async (factory: InstagramDeviceFactory = createInstagramDevice) => {
+  // The review banner reads this record, so the worker never publishes under a switch the panel cannot see.
+  recordPublisherWorker(process.pid, livePublishingEnabled())
   if (!livePublishingEnabled()) return null
-  const draft = listDrafts(listPersonas().map(({ id }) => id), { statuses: ['queued'], kinds: ['photo', 'carousel', 'reel', 'story'] })
-    .find((draft) => draft.scheduledAt === null || draft.scheduledAt <= nowInSeconds())
+  // Oldest approval first. A draft without an Android target waits, flagged on the review page, without blocking the rest.
+  const draft = listDrafts(allPersonaIds(), { statuses: ['queued'], kinds: ['photo', 'carousel', 'reel', 'story'] }).reverse()
+    .find((draft) => (draft.scheduledAt === null || draft.scheduledAt <= nowInSeconds()) && targetFor(draft.personaId, draft.accountId))
   return draft ? runDraftDevice(draft.personaId, draft.id, draft.revision, 'live', factory) : null
 }

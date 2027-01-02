@@ -252,6 +252,7 @@ export const MIGRATIONS = [
     revision INTEGER NOT NULL, result TEXT NOT NULL CHECK (json_valid(result)), created_at INTEGER NOT NULL
   );
   CREATE INDEX dry_runs_by_draft ON draft_dry_runs (draft_id, id DESC)`,
+  `CREATE TABLE publisher_workers (pid INTEGER PRIMARY KEY, live INTEGER NOT NULL CHECK (live IN (0, 1)))`,
 ]
 
 const migrate = (database: DatabaseSync): void => {

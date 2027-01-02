@@ -7,6 +7,7 @@ export const editorialScopeSchema = z.strictObject({
   agentId: z.string().min(1).max(100).regex(/^[\w-]+$/),
   personaIds: z.array(id).min(1).max(100),
 })
+export type EditorialScope = z.infer<typeof editorialScopeSchema>
 const persona = z.strictObject({ personaId: id })
 export const editorialInputs = {
   list: persona.extend({ accountId: id.optional(), kinds: z.array(z.enum(DRAFT_KINDS)).optional(), statuses: z.array(z.enum(DRAFT_STATUSES)).optional() }),
