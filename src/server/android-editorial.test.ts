@@ -136,6 +136,7 @@ it('binds the story caption input to the synthetic-media editor and rejects a no
   const toolbar = ['Cancel', 'Add text', '@2131965566'].map((label, index) => button(label, index))
   expect(composerScreen([input, ...toolbar])).toBe('story-caption')
   expect(composerScreen([input, button('Comments'), button('Back')])).toBe('unknown')
+  expect(composerScreen([{ ...input, focused: false }, ...toolbar, button('Your story'), button('Share to')])).toBe('story-editor')
 })
 
 it('recognizes the story-comments information sheet and allows its OK control', () => {

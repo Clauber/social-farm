@@ -20,7 +20,8 @@ export const composerScreen = (els) => {
   if (has(els, 'About Reels') && has(els, 'Share') && has(els, 'Cancel')) return 'reel-share'
   if (has(els, 'AI label') && has(els, 'Add AI label')) return 'story-ai'
   if (has(els, 'Label AI') && has(els, 'Draw')) return 'story-menu'
-  if (storyField(els) || (field(els) && has(els, 'Done') && !has(els, 'New post') && !has(els, 'New reel'))) return 'story-caption'
+  if ((storyField(els) && (storyField(els).focused || !has(els, 'Your story')))
+    || (field(els) && has(els, 'Done') && !has(els, 'New post') && !has(els, 'New reel'))) return 'story-caption'
   if (has(els, 'Your story') && has(els, 'Share to') && has(els, 'Cancel')) return 'story-editor'
   if (field(els) && has(els, 'New post') && (has(els, 'Share') || (field(els).focused && has(els, 'OK')))) return 'post-caption'
   if (field(els) && has(els, 'New reel') && (has(els, 'Next') || (field(els).focused && has(els, 'OK')))) return 'reel-caption'
