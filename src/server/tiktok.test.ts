@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parsePlaylist, parseProfileHtml } from '@/server/tiktok'
+// @ts-expect-error A ponte abre este módulo JavaScript direto pelo Node.
+import { profile, publishButton } from '../../scripts/tiktok.mjs'
 
 const page = (detail: unknown): string =>
   `<html><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify({
@@ -42,4 +44,35 @@ describe('parsePlaylist', () => {
     expect(parsePlaylist('null').ok).toBe(false)
     expect(parsePlaylist('{').ok).toBe(false)
   })
+})
+
+describe('perfil na tela do TikTok em inglês', () => {
+  it.each(['Following', '1.2K Followers', '42, Likes,', 'Posts', 'Favorites', 'Liked'])(
+    'usa %s para separar o cabeçalho das menções abaixo',
+    (counter) => {
+      const screen = ['Edit profile', 'Menu', '@nina.testa', counter, '@outra', 'Private'].map((label) =>
+        ({ role: label.startsWith('@') ? 'text' : 'button', label }))
+      expect(profile(screen, 'nina.testa')).toEqual({ onProfile: true })
+      expect(profile(screen, 'outra').issue.kind).toBe('profile_mismatch')
+    },
+  )
+
+  it('exige o próprio perfil e recusa o seletor de contas', () => {
+    const screen = [{ role: 'button', label: 'Switch account' }, { role: 'text', label: '@nina.testa' }]
+    expect(profile(screen, 'nina.testa')).toEqual({ onProfile: true })
+    for (const label of ['Add account', 'feedcells'])
+      expect(profile([...screen, { role: 'button', label }], 'nina.testa').issue.kind).toBe('profile_unconfirmed')
+    const edit = [{ role: 'button', label: 'Edit' }, screen[1]]
+    expect(profile(edit, 'nina.testa', true)).toEqual({ onProfile: true })
+    expect(profile(edit, 'nina.testa').issue.kind).toBe('profile_unconfirmed')
+  })
+})
+
+it.each(['Post', 'Send'])('só aceita %s com um único rascunho de comentário conferido', (label) => {
+  const button = { role: 'button', label }
+  const field = { role: 'text_field', label: 'Add comment...', value: 'Great tip!' }
+  expect(publishButton([field, button], 'Great tip!')).toEqual(button)
+  expect(publishButton([field, button], 'Different text')).toBeUndefined()
+  expect(publishButton([{ ...field, label: 'Message' }, button], 'Great tip!')).toBeUndefined()
+  expect(publishButton([field, { role: 'search_field' }, button], 'Great tip!')).toBeUndefined()
 })

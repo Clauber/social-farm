@@ -84,6 +84,31 @@ describe('TikTok no Android', () => {
   })
 })
 
+describe('TikTok em inglês no Android', () => {
+  it('distingue autor, curtida, comentários e os rótulos literais de navegação', () => {
+    const navigation = ['Home', 'Profile', 'Friends', 'Inbox', 'Back', 'Search', 'Share']
+    const video = (like: string): Element[] => read('tiktok', [
+      button('lia.estuda', tt('title')), button(like), button('Read or add comments. 12 comments'),
+      ...navigation.map((label) => button(label)), text('Original sound'),
+    ])
+    const elements = video('Like video. 8 likes')
+    expect(labels(elements)).toEqual([
+      '@lia.estuda', 'Curtir vídeo. 8 likes', 'Leia ou adicione comentários. 12 comments',
+      ...navigation, 'Original sound',
+    ])
+    expect(findTarget(elements, 'role=button label="Search"')).toEqual({ x: 206, y: 324 })
+    expect(labels(video('Liked video. 9 likes'))).toContain('Vídeo curtido')
+  })
+
+  it('não confunde um campo de comentário com a busca nem um botão anônimo com publicar', () => {
+    expect(read('tiktok', [field('Search'), button('Search')])[1]).toMatchObject({ role: 'search_field', value: '' })
+    const comment = (value: string): Element[] => read('tiktok', [field('Add comment...', value), button('@2131823344')])
+    expect(comment('')[1]).toMatchObject({ role: 'text_field', value: '' })
+    expect(labels(comment(''))).not.toContain('Publicar comentário')
+    expect(labels(comment('Great tip!'))).toContain('Publicar comentário')
+  })
+})
+
 describe('Instagram no Android', () => {
   const tabs = [
     { ...insta('clips_tab'), label: 'Reels', clickable: true, rect: { x: 216, y: 2200, width: 216, height: 130 } },
@@ -132,4 +157,60 @@ describe('Instagram no Android', () => {
     expect(ig.commentField(draft, 'nina')).toMatchObject({ value: 'Boa dica' })
     expect(ig.publishButton(draft)).toMatchObject({ label: 'Publicar' })
   })
+})
+
+it.each(['Add account', 'Add Instagram account'])('reconhece o seletor do Instagram com %s', (addAccount) => {
+  const elements = read('instagram', [
+    { clickable: true }, text('nina.testa', { parentIndex: 0 }), text('3 notifications', { parentIndex: 0 }),
+    button(addAccount), button('Edit profile'), text('Following'), text('Followers'), text('Posts'),
+  ])
+  const hit = (name: string): Element[] => elements.filter((element) => element.label === name)
+  expect(ig.isAccountPicker(elements)).toBe(true)
+  expect(ig.matchesProfile(elements, 'nina.testa')).toBe(false)
+  expect(ig.canNavigate(elements, hit('Perfil do Instagram, nina.testa'), 'nina.testa', false)).toBe(true)
+  expect(ig.canNavigate(elements, hit(addAccount), 'nina.testa', false)).toBe(false)
+})
+
+it('reconhece perfis, Reels e comentários do Instagram em inglês no Android', () => {
+  const profile = read('instagram', [
+    text('nina.testa', insta('action_bar_title')), button('Edit profile'), button('Share profile'),
+    text('Following'), text('Followers'), text('Posts'),
+  ])
+  expect(ig.matchesProfile(profile, 'nina.testa')).toBe(true)
+  const reel = read('instagram', [
+    text('Reel by lia.estuda. Double tap to pause'), button('lia.estuda', insta('clips_author_username')),
+    button('Liked', insta('like_button')), button('View all comments', insta('comment_button')),
+  ])
+  expect(ig.reel(reel)).toMatchObject({ author: '@lia.estuda', liked: true })
+  const comments = read('instagram', [
+    field('Add comment...', 'Great tip!'), button('Post', insta('layout_comment_thread_post_button')),
+  ])
+  expect(ig.commentField(comments, 'nina.testa')).toMatchObject({ value: 'Great tip!' })
+  expect(ig.publishButton(comments)).toMatchObject({ label: 'Publicar' })
+})
+
+it('reconhece o texto de comentários nativos agrupados ao lado do avatar e das curtidas', () => {
+  const elements = read('instagram', [
+    field('Add a comment...', '', { identifier: 'com.instagram.android:id/layout_comment_thread_edittext' }),
+    { type: 'android.view.ViewGroup', index: 10 },
+    { type: 'android.widget.ImageView', label: "Go to nina.test's profile", parentIndex: 10 },
+    { type: 'android.view.ViewGroup', label: 'A synthetic visible comment.', parentIndex: 10 },
+    { type: 'android.view.ViewGroup', label: '7 likes. Double tap to like comment and press and hold to see all likes', parentIndex: 10, clickable: true },
+    { type: 'android.view.ViewGroup', index: 20 },
+    { type: 'android.widget.ImageView', label: "Go to brand.example's profile", parentIndex: 20 },
+    { type: 'android.view.ViewGroup', label: 'brand.example ', parentIndex: 20 },
+    { type: 'android.view.ViewGroup', label: '1 likes. Double tap to like comment and press and hold to see all likes', parentIndex: 20, clickable: true },
+  ])
+  expect(ig.commentRows(elements)).toEqual(['nina.test said: A synthetic visible comment.'])
+})
+
+it('preserva a legenda exata e expõe o estado do rótulo de IA no mesmo retorno da ponte', () => {
+  const value = 'Café, ação 🌈\nSegunda linha.'
+  const elements = read('instagram', [
+    field('Add a caption…', value, { focused: true }),
+    text('Add AI label', { rect: { x: 136, y: 1470, width: 234, height: 53 } }),
+    button('', { type: 'android.widget.Switch', checkable: true, checked: true, rect: { x: 900, y: 1480, width: 137, height: 84 } }),
+  ])
+  expect(elements.find((e) => e.role === 'text_field')?.value).toBe(value)
+  expect(ig.aiLabelSwitch(elements)).toMatchObject({ checked: true })
 })

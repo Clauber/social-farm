@@ -2,13 +2,15 @@ import { type LoaderFunctionArgs, createBrowserRouter } from 'react-router'
 import { loadScreen } from '@/lib/load-screen'
 import { PageError, PanelError } from '@/pages/error'
 import { DevicesPage } from '@/pages/devices'
+import { EditorialPage } from '@/pages/editorial'
+import { ReviewPage } from '@/pages/review'
 import { HomePage } from '@/pages/home'
 import { AppLayout } from '@/pages/layout'
 import { NotFoundPage } from '@/pages/not-found'
 import { PersonaPage } from '@/pages/persona'
 import { WarmupPage } from '@/pages/warmup'
 import { WarmupAccountPage } from '@/pages/warmup-account'
-import type { DevicesScreen, HomeScreen, PanelScreen, PersonaScreen, WarmupAccountScreen, WarmupScreen } from '@/server/screens'
+import type { DevicesScreen, EditorialScreen, HomeScreen, PanelScreen, PersonaScreen, ReviewScreen, WarmupAccountScreen, WarmupScreen } from '@/server/screens'
 
 const searchOf = (request: Request): string => new URL(request.url).search
 
@@ -49,6 +51,16 @@ export const router = createBrowserRouter([
             path: 'aparelhos',
             loader: ({ request }: LoaderFunctionArgs) => loadScreen<DevicesScreen>('/aparelhos', request.signal),
             Component: DevicesPage,
+          },
+          {
+            path: 'editorial',
+            loader: ({ request }: LoaderFunctionArgs) => loadScreen<EditorialScreen>('/editorial', request.signal),
+            Component: EditorialPage,
+          },
+          {
+            path: 'revisao',
+            loader: ({ request }: LoaderFunctionArgs) => loadScreen<ReviewScreen>('/revisao', request.signal),
+            Component: ReviewPage,
           },
           { path: '*', Component: NotFoundPage },
         ],

@@ -17,7 +17,7 @@ import { formatMinutes, pluralize } from '@/lib/format'
 import { type DeviceSystem, systems } from '@/lib/device'
 import { platforms } from '@/lib/platform'
 import { listWarmups, type WarmupOverview } from '@/server/warmup-overview'
-import { insertWarmup } from '@/server/store'
+import { insertWarmup, reserveEditorialPhone, heartbeatEditorialPhone, releaseEditorialPhone } from '@/server/store'
 import { phoneSessionSchema } from '@/schemas/iphone'
 import { warmupEntrySchema } from '@/schemas/warmup'
 import { phoneOfflineDelays, phoneRetryDelays, type PhoneAccount, type PhoneBatch, type PhoneJob, type PhoneProgress } from '@/lib/iphone'
@@ -54,6 +54,9 @@ const db = (): ReturnType<typeof getDb> => {
 // Avisos informativos que o agente já confundiu com restrição da conta.
 // A exceção exige o aviso inteiro, para não ocultar um alerta real na mesma mensagem.
 const notices = [
+  /^(?:instagram showed (?:the notice )?)?introducing meta ai(?: by using meta ai you agree to (?:the )?(?:meta )?(?:ai )?terms(?: of (?:use|service))?| with (?:the )?terms of use and (?:a|the) continue button)?$/,
+  /^(?:this|your) reel was shared publicly (?:to|on) facebook(?: learn more)?$/,
+  /^(?:(?:this|your) reel was shared publicly (?:to|on) facebook )?(?:your )?interactions (?:on this reel )?(?:may|can)(?: also)? appear publicly (?:on facebook|there) (?:with|under) your instagram profile(?: learn more)?$/,
   /^(?:o instagram exibiu o aviso )?apresentamos a meta ai(?: ao usar a meta ai você concorda com os termos da ia| com termos de uso e o botão continuar)?$/,
   /^(?:o instagram (?:avisou|informou) que )?(?:esse reel foi compartilhado publicamente no facebook )?(?:as |suas )?interações (?:nesse reel )?também podem aparecer publicamente (?:no facebook|lá) com o (?:seu )?perfil do instagram(?: saiba mais)?$/,
 ]
@@ -149,7 +152,7 @@ const LONG_SILENCE_MS = 10 * 60_000
 /** Passado este tempo, continuar de onde parou não faria sentido: a conta recomeça do zero. */
 const RESUME_WINDOW_MS = 2 * 3600_000
 
-const isAlive = (pid: number): boolean => {
+export const isAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
     return true
@@ -196,7 +199,9 @@ const withElapsed = (job: PhoneJob): PhoneProgress | undefined => {
 }
 
 export const latestBatch = (): PhoneBatch | null => {
-  const row = db().prepare('SELECT * FROM phone_batches ORDER BY rowid DESC LIMIT 1').get()
+  // Uma reserva editorial não tem contas: encerrada, ela não pode esconder a última fila de aquecimento.
+  const row = db().prepare(`SELECT * FROM phone_batches WHERE active=1 OR json_array_length(payload,'$.jobs')>0
+    ORDER BY rowid DESC LIMIT 1`).get()
   if (!row) return null
   const batch: PhoneBatch = JSON.parse(String(row.payload))
   // As filas antigas eram do TikTok, rodavam no Codex, usavam uma única duração e só conheciam o iPhone padrão.
@@ -214,7 +219,7 @@ export const latestBatch = (): PhoneBatch | null => {
       job.failures = [{ at: Number(row.heartbeat), message: job.detail }]
   }
   if (batch.active) {
-    batch.stopping = stopped(batch)
+    batch.stopping = batch.jobs.length > 0 && stopped(batch)
     const current = batch.jobs.find((j) => j.status === 'running')
     if (current) current.progress = progress(current)
     const silence = Date.now() - Number(row.heartbeat)
@@ -230,15 +235,34 @@ export const latestBatch = (): PhoneBatch | null => {
       if (current) current.detail = 'A execução parou sem aviso. Retome para continuar.'
       batch.active = false
       save(batch)
+      if (!batch.jobs.length) return latestBatch()
     }
   }
   batch.resumable = !batch.active && batch.jobs.some((j) => j.status !== 'done' && !j.progress?.warning)
   return batch
 }
 
+export const withEditorialPhone = async <T>(operation: (assertHeld: () => void) => Promise<T>): Promise<T> => {
+  if (latestBatch()?.active) throw Error('device_busy')
+  const batch: PhoneBatch = {
+    id: randomUUID(), created: Date.now(), minutes: 0, prompt: 'editorial', agent: 'codex',
+    jobs: [], active: true, stopping: false, pid: process.pid,
+  }
+  if (!reserveEditorialPhone(batch.id, JSON.stringify(batch))) throw Error('device_busy')
+  let held = true
+  const heartbeat = setInterval(() => { held = heartbeatEditorialPhone(batch.id) }, 5000)
+  try {
+    return await operation(() => { if (!held || !heartbeatEditorialPhone(batch.id)) throw Error('device_lease_lost') })
+  } finally {
+    clearInterval(heartbeat)
+    batch.active = false
+    releaseEditorialPhone(batch.id, JSON.stringify(batch))
+  }
+}
+
 export const controlBatch = (id: string, action: 'stop' | 'approve' | 'skip', suggestion?: string): void => {
   const batch = latestBatch()
-  if (!batch?.active || batch.id !== id || batch.stopping) throw Error('Execução indisponível.')
+  if (!batch?.active || batch.id !== id || batch.stopping || !batch.jobs.length) throw Error('Execução indisponível.')
   const job = batch.jobs.find((j) => j.status === 'running')
   if (action === 'stop') {
     writeFileSync(stopFile(batch), '')
@@ -262,7 +286,7 @@ const report = z.object({
   // Obrigatório nas novas execuções. Sem ele, todo aviso conta como restrição.
   accountBlocked: z.boolean().optional(),
 })
-const restriction = /login|senha|captcha|verificação|verifique|identidade|restri|bloque|suspen|suspeit|automatizad|tentativas|tente novamente|violaç|violou|diretrizes|banid/i
+const restriction = /login|senha|captcha|verificação|verifique|identidade|restri|bloque|suspen|suspeit|automatizad|tentativas|tente novamente|violaç|violou|diretrizes|banid|\b(?:log in|sign[ -]in|password|verif\w*|identit\w*|restrict\w*|block\w*|suspend\w*|suspicious|automated|attempts|try again later|violat\w*|guidelines|banned)\b/i
 
 /** O aviso que impede a conta de continuar. Um comunicado do app não impede. */
 const accountWarning = (job: PhoneJob, { warning, accountBlocked, notes }: z.infer<typeof report>): string => {
@@ -272,7 +296,7 @@ const accountWarning = (job: PhoneJob, { warning, accountBlocked, notes }: z.inf
   return accountBlocked === false && !restriction.test(warning) ? '' : warning
 }
 const instagramProfile = (handle: string): string =>
-  `A apresentação "Apresentamos a Meta AI" é informativa. As ferramentas ler e ver tentam fechá-la arrastando para baixo. Nunca toque em Continuar nem aceite termos. Se ela persistir, interrompa com o motivo em notes e warning vazio, salvo restrição real. Se ainda estiver numa busca ou num vídeo, use Voltar ou Cancelar até aparecer a aba Perfil. Se o seletor de contas já estiver aberto, resolva a seleção primeiro. Caso contrário, abra Perfil e toque no nome no topo só se a conta estiver errada. No seletor, procure "Perfil do Instagram, ${handle}" e use tocar com "@${handle}", sem copiar os avisos do botão. Se já estiver selecionada, use Fechar. Se estiver ausente, pare. Não use coordenadas para trocar de conta. Depois use ler e volte a Perfil. Com @${handle} no topo e "Editar perfil" ou o par "Editar" e "Compartilhar perfil", chame iniciar. Para abrir o feed, use tocar com o rótulo "Reels". A ponte distingue as duas abas.`
+  `A apresentação "Apresentamos a Meta AI" ou "Introducing Meta AI" é informativa. As ferramentas ler e ver tentam fechá-la arrastando para baixo. Nunca toque em Continuar nem aceite termos. Se ela persistir, interrompa com o motivo em notes e warning vazio, salvo restrição real. Se ainda estiver numa busca ou num vídeo, use Voltar ou Cancelar até aparecer a aba Perfil. Se o seletor de contas já estiver aberto, resolva a seleção primeiro. Caso contrário, abra Perfil e toque no nome no topo só se a conta estiver errada. No seletor, procure "Perfil do Instagram, ${handle}" e use tocar com "@${handle}", sem copiar os avisos do botão. Se já estiver selecionada, use Fechar. Se estiver ausente, pare. Não use coordenadas para trocar de conta. Depois use ler e volte a Perfil. Com @${handle} no topo e "Editar perfil" ou o par "Editar" e "Compartilhar perfil", chame iniciar. Para abrir o feed, use tocar com o rótulo "Reels". A ponte distingue as duas abas.`
 
 const instagramSearch = 'Se o feed fugir do tema, toque em Explorar e no campo de pesquisa, que pode se chamar "Pesquisar com a Meta AI". Com o teclado de busca aberto, use buscar. Não toque em "Perguntar à Meta AI". Na grade de resultados de Para você, com ou sem o título Posts, escolha um Reel pelo centro da miniatura com contador de visualizações, em pontos. Use proximo para avançar. Para sair dos comentários, use tocar com "Fechar comentários" mesmo se não houver botão visível. A ponte arrasta a alça para baixo.'
 
@@ -281,7 +305,7 @@ const instructions = {
     begin: (handle: string, system: DeviceSystem): string => system === 'android'
       ? `Vá a Perfil e confira @${handle} no cabeçalho, com o botão Editar visível. Se a conta for outra, toque no nome no topo para abrir a lista de contas. Se @${handle} não estiver na lista, pare. Localize as abas Perfil e Início na tela atual. Chame iniciar no perfil correto antes de navegar. Sem confirmação, não navegue.`
       : `Vá a Perfil e confira @${handle} no cabeçalho. Se a conta for outra, use Mudar de conta. O perfil pode mostrar Editar, Menu e Privado sem o botão Mudar de conta. Localize as abas Perfil e Início na tela atual. Chame iniciar no perfil correto antes de navegar. Sem confirmação, não navegue.`,
-    finish: 'Após o tempo, reinicie o TikTok e confira a aba Curtido do mesmo perfil.',
+    finish: 'Após o tempo, reinicie o TikTok e confira a aba Curtido ou Liked do mesmo perfil.',
   },
   instagram: {
     begin: (handle: string): string => `${instagramProfile(handle)} ${instagramSearch} Ignore fotos, carrosséis, Stories e lives. Use o autor com @ retornado por assistir. Confira o botão de curtida no próprio Reel. Nunca use dois toques. Não abra o Direct.`,
@@ -291,11 +315,11 @@ const instructions = {
 
 // O Android não tem os mesmos botões com nome. A ponte liga "Voltar" ao botão do sistema.
 const androidNavigation = `
-O aparelho é um Android. Quando não houver um botão com nome para sair de uma tela, lista ou comentários, use tocar com "Voltar". Na tela inicial do app, Voltar sai do app, então use as abas. Um pedido de permissão do Android fecha sozinho, com recusa, ao chamar abrir(false).`
+O aparelho é um Android. Quando não houver um botão com nome para sair de uma tela, lista ou comentários, use tocar com "Voltar" ou "Back". Na tela inicial do app, Voltar sai do app, então use as abas. Um pedido de permissão do Android fecha sozinho, com recusa, ao chamar abrir(false).`
 
 const navigationFor = (job: PhoneJob): string => {
   const previous = job.failures?.slice(-2).map(({ message }) => message)
-  return `Adapte o caminho à tela atual. Os exemplos de navegação são referências. As regras de segurança e a confirmação da conta são obrigatórias.
+  return `Adapte o caminho à tela atual. Pode estar em português ou inglês. Use os rótulos exatos retornados por ler, como Perfil ou Profile, Início ou Home, Voltar ou Back. As regras de segurança e a confirmação da conta são obrigatórias.
 Se algo mudar, use ler e ver. Identifique o objetivo pendente pelo relógio. Com tempo nulo, confirme a conta com iniciar. Com tempo restante, volte aos vídeos. Com tempo zero, faça a conferência final.
 Em uma janela opcional, confira as opções de "saidas" em ler. Para pular contatos, notificações ou apresentações, use tocar com o rótulo exato de dispensa, como Pular ou Agora não. Também pode fechar a janela, voltar ou usar outra aba visível. Preserve rascunhos. Nunca aceite termos, ative permissões, sincronize contatos ou abra ajustes.
 Faça uma ação por vez e confira o resultado. Se nada mudar, escolha outra rota. Não repita o mesmo toque por coordenadas. Se necessário, use abrir(false) uma vez e reavalie. Se uma ação opcional falhar, pule essa ação e continue a sessão. Não repita uma interação de resultado incerto.
@@ -673,8 +697,9 @@ export const runBatch = async (id: string): Promise<void> => {
 const launch = (batch: PhoneBatch): void => {
   const log = openSync(path.join(folder(batch.jobs[0]!), 'fila.log'), 'a')
   const script = path.resolve(process.cwd(), 'scripts/iphone-worker.mjs')
-  // O shell termina logo e deixa a fila solta; o caffeinate impede o Mac de dormir enquanto ela roda.
-  const child = spawn('/bin/sh', ['-c', 'nohup caffeinate -i "$@" &', 'sh', process.execPath, script, batch.id], {
+  // O shell termina logo e deixa a fila solta; no Mac, o caffeinate impede dormir enquanto ela roda.
+  const command = process.platform === 'darwin' ? 'nohup caffeinate -i "$@" &' : 'nohup "$@" &'
+  const child = spawn('/bin/sh', ['-c', command, 'sh', process.execPath, script, batch.id], {
     detached: true, env: env(), stdio: ['ignore', log, log],
   })
   child.on('error', (error) => console.error('A fila não abriu', error))

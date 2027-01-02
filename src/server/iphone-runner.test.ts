@@ -12,6 +12,7 @@ const store = await import('@/server/store')
 const { postPhone } = await import('@/server/routes/iphone')
 const ids: number[] = []
 beforeAll(() => {
+  writeFileSync(path.join(dir, 'caffeinate'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o700 })
   writeFileSync(path.join(dir, 'iph'), '#!/bin/sh\necho \'{"apps":[]}\'\n', { mode: 0o700 })
   writeFileSync(
     path.join(dir, 'codex'),
@@ -45,7 +46,10 @@ if(prompt.includes('aguardar')) progress.pending={id:'teste'}
 if(prompt.includes('"preferencias":"aviso"')) progress.warning='Atividade suspeita'
 fs.writeFileSync('progress.json',JSON.stringify(progress))
 if(progress.pending) setInterval(()=>{},500)
-else fs.writeFileSync('result.json',JSON.stringify({handle:prompt.includes('"preferencias":"errada"')?'outra':handle,completed:true,notes:'ok',warning:'',videosWatched:handle==='julia'?0:2,videosPartial:3,confirmedLikes:handle==='julia'?0:1}))
+else {
+  const warning=prompt.includes('"preferencias":"aviso em inglês"')?'Account restricted. Try again later.':''
+  fs.writeFileSync('result.json',JSON.stringify({handle:prompt.includes('"preferencias":"errada"')?'outra':handle,completed:true,notes:'ok',warning,accountBlocked:false,videosWatched:handle==='julia'?0:2,videosPartial:3,confirmedLikes:handle==='julia'?0:1}))
+}
 `,
     { mode: 0o700 },
   )
@@ -130,6 +134,8 @@ it('bloqueia tentativas após um aviso mesmo sem sessão concluída', async () =
 it('respeita o limite diário e contas pausadas', async () => {
   await startBatch([ids[0]!], 12, 'segunda')
   await finished()
+  // As sessões simuladas recuam o relógio e podem começar ontem perto da meia-noite.
+  getDb().prepare('UPDATE warmup_sessions SET started_at=?-id WHERE account_id=?').run(Math.floor(Date.now() / 1000), ids[0]!)
   await expect(startBatch([ids[0]!], 12, 'teste')).rejects.toThrow('Limite diário')
   store.updatePersona(2, 'Julia', '', 'paused')
   await expect(startBatch([ids[1]!], 12, 'teste')).rejects.toThrow('Pausada')
@@ -201,6 +207,9 @@ it('retoma os perfis parados por um aviso informativo do Instagram, mantendo o t
     'O Instagram exibiu o aviso “Apresentamos a Meta AI”, com termos de uso e o botão “Continuar”.',
     'Apresentamos a Meta AI. Ao usar a Meta AI, você concorda com os Termos da IA.',
     'O Instagram avisou que as interações nesse Reel também podem aparecer publicamente no Facebook com o perfil do Instagram.',
+    'Introducing Meta AI. By using Meta AI, you agree to the AI Terms.',
+    'This Reel was shared publicly to Facebook.',
+    'This Reel was shared publicly to Facebook. Your interactions on this Reel may also appear publicly on Facebook with your Instagram profile. Learn more.',
   ]
   const jobs = notices.map((warning, index) => {
     const handle = 'conta.meta' + index
@@ -210,12 +219,11 @@ it('retoma os perfis parados por um aviso informativo do Instagram, mantendo o t
   })
   const batch = { id: 'fila-meta', active: false, prompt: 'teste', minutes: 13, jobs }
   getDb().prepare('INSERT INTO phone_batches VALUES (?,0,?,?)').run(batch.id, Date.now(), JSON.stringify(batch))
-  expect(latestBatch()).toMatchObject({ resumable: true, jobs: [
-    { progress: { elapsed: 168, warning: '' } }, { progress: { elapsed: 0, warning: '' } }, { progress: { elapsed: 0, warning: '' } },
-  ] })
+  expect(latestBatch()).toMatchObject({ resumable: true, jobs: jobs.map(({ progress }) =>
+    ({ progress: { elapsed: progress.elapsed, warning: '' } })) })
   await resumeBatch(batch.id)
   await finished()
-  expect(latestBatch()?.jobs.map((job) => job.status)).toEqual(['done', 'done', 'done'])
+  expect(latestBatch()?.jobs.map((job) => job.status)).toEqual(notices.map(() => 'done'))
 })
 
 it('a apresentação da Meta AI não encobre uma restrição na mesma mensagem ou em outra fila', async () => {
@@ -231,8 +239,23 @@ it('a apresentação da Meta AI não encobre uma restrição na mesma mensagem o
   expect(latestBatch()?.resumable).toBe(false)
   saveWarning('facebook-misto', 'Suas interações também podem aparecer publicamente no Facebook com o perfil do Instagram. Ação bloqueada.')
   expect(latestBatch()?.resumable).toBe(false)
+  saveWarning('english-intro-block', 'Introducing Meta AI. Account restricted.')
+  expect(latestBatch()?.resumable).toBe(false)
+  saveWarning('english-facebook-block', 'This Reel was shared publicly to Facebook. Try again later.')
+  expect(latestBatch()?.resumable).toBe(false)
   saveWarning('apresentacao', 'Apresentamos a Meta AI')
   await expect(startBatch([accountId], 13, 'teste')).rejects.toThrow('Aviso recente')
+})
+
+it('bloqueia o Instagram quando o relatório classifica uma restrição em inglês como informativa', async () => {
+  const handle = 'warning.english'
+  const accountId = store.insertAccount(store.insertPersona(handle, ''), handle, 'instagram')
+  await startBatch([accountId], 12, 'aviso em inglês')
+  await finished()
+  expect(latestBatch()?.jobs[0]).toMatchObject({
+    status: 'failed', progress: { warning: 'Account restricted. Try again later.' },
+  })
+  expect(store.listWarmupSessions().some((session) => session.accountId === accountId)).toBe(false)
 })
 
 it('recupera a rede, a duração e a IA das filas anteriores ao Instagram', () => {

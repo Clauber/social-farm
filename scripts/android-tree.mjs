@@ -1,5 +1,8 @@
 // Traduz a árvore do Android para o vocabulário que a ponte já usa no iPhone: papel, rótulo, valor e pontos.
 // Os apps mudam os ids internos a cada versão. Só use aqui os ids legíveis, que se mantêm.
+import { addAccount as addInstagramAccount } from './instagram.mjs'
+import { labels as tiktok } from './tiktok.mjs'
+
 const clean = (value) => value?.replace(/[\u200e\u200f\u2066-\u2069]/g, '').trim() ?? ''
 const idOf = (node) => node.identifier?.split(':id/').at(-1) ?? ''
 const handleText = /^@[\w.]+$/
@@ -43,15 +46,16 @@ const instagramRule = (node) => {
 
 const tiktokRule = (node) => {
   const label = labelOf(node)
-  if (/^like video\b/i.test(label) || /^curtir vídeo\b/i.test(label))
-    return { role: 'button', label: node.selected ? 'Vídeo curtido' : label.replace(/^like video/i, 'Curtir vídeo'), whole: true }
-  if (/^read or add comments/i.test(label)) return { label: label.replace(/^read or add comments/i, 'Leia ou adicione comentários') }
+  if (tiktok.liked.test(label) || (tiktok.like.test(label) && node.selected))
+    return { role: 'button', label: 'Vídeo curtido', whole: true }
+  if (tiktok.like.test(label)) return { role: 'button', label: label.replace(/^like video/i, 'Curtir vídeo'), whole: true }
+  if (tiktok.comments.test(label)) return { label: label.replace(/^read or add comments/i, 'Leia ou adicione comentários') }
 }
 
 const rules = { tiktok: tiktokRule, instagram: instagramRule }
 
 const instagramScreen = (elements) => {
-  if (!elements.some((e) => /^(?:adicionar conta(?: do instagram)?|add (?:instagram )?account)$/i.test(e.label))) return elements
+  if (!elements.some((e) => addInstagramAccount.test(e.label))) return elements
   // Na lista de contas, cada linha vira o mesmo rótulo do iPhone. A ponte só aceita a linha da conta certa.
   return elements.map((e) => {
     if (!e.clickable || instagramTitle.test(e.id)) return e
@@ -62,11 +66,11 @@ const instagramScreen = (elements) => {
 
 const tiktokScreen = (elements) => {
   const authors = elements.filter((e) => e.id === 'title' && e.label)
-  const video = elements.some((e) => /^(?:curtir vídeo|vídeo curtido)/i.test(e.label))
+  const video = elements.some((e) => tiktok.like.test(e.label) || tiktok.liked.test(e.label))
   // Com os comentários abertos, cada pessoa também usa "title". Sem um autor único, não adivinhe.
   const author = video ? only(authors) : undefined
   const isComment = (e) => /coment|comment/i.test(e.label)
-  const searching = elements.some((e) => e.role !== 'text_field' && /^(?:pesquisar|pesquisa|buscar|search)$/i.test(e.label))
+  const searching = elements.some((e) => e.role !== 'text_field' && tiktok.search.test(e.label))
   const fields = elements.filter((e) => e.role === 'text_field')
   const draft = fields.some((e) => e.value && !searching)
   // O botão de publicar vem sem nome. O TikTok deixa no lugar o número interno do texto.
@@ -98,10 +102,23 @@ export const readTree = (nodes, { bundle, platform, scale, viewport }) => {
   const inside = new Map(own.map((n) => [n.index, []]))
   for (const node of own) for (const parent of ancestors(node)) inside.get(parent.index)?.push(node)
 
+  const comments = new Map()
+  if (platform === 'instagram' && own.some((n) => idOf(n) === 'layout_comment_thread_edittext')) {
+    for (const node of own) {
+      if (node.type !== 'android.view.ViewGroup' || !labelOf(node) || node.identifier) continue
+      const siblings = own.filter((n) => n.parentIndex === node.parentIndex)
+      const avatar = siblings.find((n) => /^Go to [a-z0-9._]+'s profile$/i.test(labelOf(n)))
+      const author = avatar && /^Go to ([a-z0-9._]+)'s profile$/i.exec(labelOf(avatar))?.[1]
+      if (!author || !siblings.some((n) => /Double tap to like comment/.test(labelOf(n)))) continue
+      const value = labelOf(node)
+      const text = value.startsWith(author + ' ') ? value.slice(author.length + 1).trim() : value
+      if (text && text !== author && !/Double tap to like comment/.test(text)) comments.set(node.index, { role: 'text', label: `${author} said: ${text}` })
+    }
+  }
   const hidden = new Set()
   const point = (value) => Math.round(value / scale)
   const elements = own.map((node) => {
-    const rule = rules[platform]?.(node)
+    const rule = comments.get(node.index) ?? rules[platform]?.(node)
     const children = inside.get(node.index).filter((n) => labelOf(n))
     let label = rule?.label ?? labelOf(node)
     let role = rule?.role ?? roleOf(node)
@@ -126,7 +143,11 @@ export const readTree = (nodes, { bundle, platform, scale, viewport }) => {
       clickable: !!node.clickable,
       inside: children.map(labelOf),
       role, label,
-      ...(field ? { value: node.hintShowing ? '' : clean(node.value ?? node.text), focused: !!node.focused } : {}),
+      nodeId: node.index,
+      resourceId: node.identifier ?? '',
+      ...((node.checkable || /(?:Switch|CheckBox)$/.test(node.type ?? '') || typeof node.checked === 'boolean')
+        ? { checked: !!node.checked } : {}),
+      ...(field ? { value: node.hintShowing ? '' : (node.value ?? node.text ?? ''), focused: !!node.focused } : {}),
       ...(selected ? { selected } : {}),
       enabled: node.enabled !== false,
       frame: { x: point(node.rect.x), y: point(node.rect.y), w: point(node.rect.width), h: point(node.rect.height) },
@@ -144,6 +165,12 @@ export const readTree = (nodes, { bundle, platform, scale, viewport }) => {
 export const findTarget = (elements, target) => {
   const point = /^(\d+),(\d+)$/.exec(target)
   if (point) return { x: Number(point[1]), y: Number(point[2]) }
+  const identity = /^(nodeId|resourceId)=(.+)$/.exec(target)
+  if (identity) {
+    const hit = only(elements.filter((e) => e.enabled && String(e[identity[1]]) === identity[2]))
+    if (!hit) throw Error('O controle mudou ou não é único.')
+    return { x: Math.round(hit.frame.x + hit.frame.w / 2), y: Math.round(hit.frame.y + hit.frame.h / 2) }
+  }
   const selector = /^role=(\w+)(?: label(~?)="(.*)")?$/.exec(target)
   const hits = elements.filter((e) => e.enabled && e.role !== 'application' && (selector
     ? e.role === selector[1] && (selector[3] === undefined || (selector[2] ? e.label.includes(selector[3]) : e.label === selector[3]))

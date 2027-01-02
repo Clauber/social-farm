@@ -1,16 +1,58 @@
 import type { ConnectedDevice, Device } from '@/lib/device'
+import type { VoiceExample, Draft } from '@/lib/drafts'
 import type { PhoneAccount } from '@/lib/iphone'
 import type { Platform } from '@/lib/platform'
+import type { DryRunResult, PostCapture } from '@/lib/post-capture'
 import type { WarmupRule } from '@/lib/types'
 import type { WarmupState } from '@/lib/warmup'
+import { publisherLive, targetFor } from '@/server/device-publisher'
 import { connectedDevices, matchDevices } from '@/server/devices'
 import { phoneAccount } from '@/server/iphone-runner'
 import { type Navigation, getNavigation } from '@/server/navigation'
 import { type PersonaOverview, listOverviews, listStaleAccountIds } from '@/server/overview'
-import { listDevices } from '@/server/store'
+import type { CreatorWritingProfile, EditorialBookmark } from '@/lib/editorial'
+import { listPostCaptures, listDraftDryRuns, type DraftHistoryEvent, listAccounts, listCreatorWritingProfiles, listDevices, listDraftEvents, listDrafts, listEditorialBookmarks, listPersonas, listVoiceExamples } from '@/server/store'
 import { type WarmupOverview, listWarmups, needsWarmupToday } from '@/server/warmup-overview'
 
 // O que cada tela recebe. Tudo aqui vira JSON, então nada de Date ou Map.
+export interface ReviewScreen {
+  drafts: Draft[]
+  livePublishing: boolean
+  personas: { id: number; name: string }[]
+  accounts: { id: number; personaId: number; handle: string }[]
+  events: Record<number, DraftHistoryEvent[]>
+  captures?: PostCapture[]
+  dryRuns?: DryRunResult[]
+  /** Itens na fila que o publicador pula porque a conta não tem um Android. */
+  missingDevice?: number[]
+}
+
+export const reviewScreen = (personaIds: readonly number[]): ReviewScreen => {
+  const drafts = listDrafts(personaIds)
+  const allowed = new Set(personaIds)
+  return {
+    drafts,
+    captures: listPostCaptures(personaIds),
+    dryRuns: listDraftDryRuns(personaIds),
+    livePublishing: publisherLive(),
+    missingDevice: drafts.filter((draft) => draft.status === 'queued' && !targetFor(draft.personaId, draft.accountId)).map(({ id }) => id),
+    personas: listPersonas().filter(({ id }) => allowed.has(id)).map(({ id, name }) => ({ id, name })),
+    accounts: listAccounts().filter(({ personaId }) => allowed.has(personaId)).filter(({ platform }) => platform === 'instagram').map(({ id, personaId, handle }) => ({ id, personaId, handle })),
+    events: Object.fromEntries(drafts.map(({ id }) => [id, listDraftEvents(personaIds, id)])),
+  }
+}
+
+export interface EditorialScreen {
+  bookmarks: EditorialBookmark[]
+  creators: CreatorWritingProfile[]
+  voiceExamples?: VoiceExample[]
+}
+
+export const editorialScreen = (): EditorialScreen => {
+  const creators = listCreatorWritingProfiles()
+  return { bookmarks: listEditorialBookmarks(), creators, voiceExamples: listVoiceExamples(creators.map(({ personaId }) => personaId)) }
+}
+
 
 export interface PanelScreen {
   navigation: Navigation
