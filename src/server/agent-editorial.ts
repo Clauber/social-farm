@@ -19,15 +19,15 @@ export const agentEditorial = async (trustedScope: EditorialScope, operation: st
   if (!scope.success || !fields.success) return draftFailure('validation', 'Escopo ou dados inválidos.')
   const input = fields.data
   const { personaId } = input
-  // A draft without an account names none. Any account must be the persona's Instagram account and listed in the scope.
+  // An account must be the persona's Instagram account and listed in the scope. Drafts without one stay with the owner.
   const allowed = (accountId: number | null) => {
-    if (accountId === null) return true
+    if (accountId === null) return false
     const account = getAccount(accountId)
     return scope.data.accountIds.includes(accountId) && account?.personaId === personaId && account.platform === 'instagram'
   }
   // A persona that owns none of the scope's accounts is out of scope for every operation, uploads included.
   if (!scope.data.personaIds.includes(personaId) || !getPersona(personaId) || !scope.data.accountIds.some(allowed)) return unavailable()
-  if ('accountId' in input && typeof input.accountId === 'number' && !allowed(input.accountId)) return unavailable()
+  if ('accountId' in input && (typeof input.accountId === 'number' || input.accountId === null) && !allowed(input.accountId)) return unavailable()
   if ('draftId' in input && typeof input.draftId === 'number') {
     const draft = getDraft([personaId], input.draftId)
     if (!draft || !allowed(draft.accountId)) return unavailable()
@@ -71,7 +71,7 @@ export const agentEditorial = async (trustedScope: EditorialScope, operation: st
     }
     case 'voice': {
       const profile = getCreatorWritingProfile(personaId)!
-      const examples = { personaId, rows: listVoiceExamples([personaId]) }
+      const examples = { personaId, rows: listVoiceExamples([personaId], scope.data.accountIds.filter(allowed)) }
       return success({ persona_id: personaId, persona_name: profile.personaName, profile: { ...profile.profile, language: profile.profile.language ?? 'pt' },
         examples: {
           caption: selectVoiceExamples(profile, examples, 'caption'),

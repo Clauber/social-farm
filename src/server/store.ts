@@ -369,10 +369,12 @@ export const listDraftEvents = (personaIds: readonly number[], draftId: number):
     WHERE e.draft_id = ? AND d.persona_id IN (${slots(personaIds)}) ORDER BY e.id`, draftId, ...personaIds)
 }
 
-export const listVoiceExamples = (personaIds: readonly number[]): VoiceExample[] => {
+/** Com `accountIds`, só os exemplos escritos pelo dono e os aprendidos em rascunhos dessas contas. */
+export const listVoiceExamples = (personaIds: readonly number[], accountIds?: readonly number[]): VoiceExample[] => {
   if (!personaIds.length) return []
+  const byAccount = accountIds ? ` AND (draft_id IS NULL OR draft_id IN (SELECT id FROM drafts WHERE account_id IN (${slots(accountIds)})))` : ''
   return all<VoiceExample>(`SELECT id, persona_id AS personaId, kind, text, source, model_text AS modelText, draft_id AS draftId, created_at AS createdAt
-    FROM voice_examples WHERE persona_id IN (${slots(personaIds)}) ORDER BY created_at DESC, id DESC`, ...personaIds)
+    FROM voice_examples WHERE persona_id IN (${slots(personaIds)})${byAccount} ORDER BY created_at DESC, id DESC`, ...personaIds, ...accountIds ?? [])
 }
 
 export const getPersonaVoiceExamples = (scope: readonly number[], personaId: number): PersonaVoiceExamples | null =>
