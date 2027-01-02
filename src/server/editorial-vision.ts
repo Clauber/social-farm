@@ -1,11 +1,13 @@
 import { isIPv4 } from 'node:net'
 import { z } from 'zod'
 import {
-  type CreatorWritingProfile, type EditorialBookmark, type EditorialDraft, type EditorialImageMeta, type EditorialVisualAnalysis,
+  type CreatorWritingProfile, type EditorialBookmark, type EditorialDraft, type EditorialImageMeta, type EditorialVisualAnalysis, type WritingProfile,
   analyzeEditorialBookmark, applyProfileFormatting, copiesExampleVerbatim, findViolatedExclusion, parseExclusions,
 } from '@/lib/editorial'
 import { type Result, failure, success } from '@/lib/result'
 import { readEditorialImage } from '@/server/media'
+import { type GeneratedDraftText, type PersonaVoiceExamples, buildDraftPrompt, voiceKind } from '@/lib/voice'
+import type { DraftRequest } from '@/schemas/voice'
 
 const outputSchema = z.strictObject({
   description: z.string().trim().min(1).max(4000),
@@ -44,13 +46,13 @@ type ModelMessage = { role: 'system' | 'user'; content: string; images?: string[
 
 const editorialModel = (): string => process.env.EDITORIAL_VISION_MODEL?.trim() || 'qwen3.5:27b'
 
-const requestModel = async (endpoint: string, model: string, messages: ModelMessage[]): Promise<unknown> => {
+const requestModel = async (endpoint: string, model: string, messages: ModelMessage[], options?: { seed: number; temperature: number }): Promise<unknown> => {
   const response = await fetch(endpoint, {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(180_000),
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model, stream: false, think: false, format: 'json', messages }),
+    body: JSON.stringify({ model, stream: false, think: false, format: 'json', messages, ...(options ? { options } : {}) }),
   })
   if (response.status !== 200) throw new Error('O modelo local não respondeu com sucesso.')
   const { message } = replySchema.parse(await response.json())
@@ -95,47 +97,60 @@ const DRAFT_INSTRUCTIONS = [
 export const draftEditorialWithModel = async (
   bookmark: EditorialBookmark, imageMeta: EditorialImageMeta | null, creator: CreatorWritingProfile, angle: string,
 ): Promise<Result<EditorialDraft>> => {
-  const endpoint = resolveVisionEndpoint(process.env.EDITORIAL_VISION_URL)
-  if (!endpoint) return failure('Rascunho por modelo indisponível. O endpoint local do modelo não está configurado.')
-
   const { caption, imageNotes, imageFile } = bookmark
-  const { personaId, personaName, profile } = creator
-  const exclusions = parseExclusions(profile.exclusions)
-  const model = editorialModel()
   const material: ModelMessage = {
-    role: 'user', content: JSON.stringify({ caption, imageNotes, imageMeta, angle, profile: { ...profile, exclusions } }),
+    role: 'user', content: JSON.stringify({ caption, imageNotes, imageMeta, angle, profile: { ...creator.profile, exclusions: parseExclusions(creator.profile.exclusions) } }),
   }
   if (imageFile && !caption.trim() && !imageNotes.trim()) {
     const image = await readEditorialImage(imageFile).catch(() => null)
     if (!image) return failure('A imagem salva não pôde ser lida para gerar um rascunho.')
     material.images = [image.bytes.toString('base64')]
   }
-  const messages: ModelMessage[] = [{ role: 'system', content: DRAFT_INSTRUCTIONS }, material]
+  const result = await draftWithProfile(creator.profile, [
+    { role: 'system', content: DRAFT_INSTRUCTIONS + ' Escreva em ' + (creator.profile.language === 'en' ? 'inglês.' : 'português.') }, material,
+  ], creator.profile.examples)
+  if (!result.ok) return result
+  return success({
+    ...result.value, bookmarkId: bookmark.id, personaId: creator.personaId, personaName: creator.personaName,
+    groundedIn: analyzeEditorialBookmark(bookmark, imageMeta).cues,
+  })
+}
 
+const draftWithProfile = async (
+  profile: WritingProfile, messages: ModelMessage[], exampleText: string,
+  options?: { seed: number; temperature: number },
+): Promise<Result<Pick<GeneratedDraftText, 'text' | 'model' | 'isModelOutput'>>> => {
+  const endpoint = resolveVisionEndpoint(process.env.EDITORIAL_VISION_URL)
+  if (!endpoint) return failure('Rascunho por modelo indisponível. O endpoint local do modelo não está configurado.')
+  const model = editorialModel()
+  const exclusions = parseExclusions(profile.exclusions)
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const { draft } = draftSchema.parse(await requestModel(endpoint, model, messages))
+      const { draft } = draftSchema.parse(await requestModel(endpoint, model, messages, options))
       const text = applyProfileFormatting(draft, profile)
-      const exclusion = findViolatedExclusion(text, exclusions)
-      const copiedExample = copiesExampleVerbatim(draft, profile.examples) || copiesExampleVerbatim(text, profile.examples)
-      if (text && !exclusion && !copiedExample) {
-        return success({
-          bookmarkId: bookmark.id, personaId, personaName, model, text, isModelOutput: true,
-          groundedIn: analyzeEditorialBookmark(bookmark, imageMeta).cues,
-        })
-      }
-
-      if (attempt === 0) {
-        const reasons = [
+      const exclusion = findViolatedExclusion(draft, exclusions) || findViolatedExclusion(text, exclusions)
+      const copied = copiesExampleVerbatim(draft, exampleText) || copiesExampleVerbatim(text, exampleText)
+      if (text && !exclusion && !copied) return success({ text, model, isModelOutput: true })
+      if (attempt === 0) messages.push({
+        role: 'user',
+        content: 'Reescreva o rascunho seguindo todas as restrições do perfil. ' + [
           exclusion && 'O texto usou a exclusão ' + JSON.stringify(exclusion) + '.',
-          copiedExample && 'O texto copiou um exemplo de estilo literalmente.',
+          copied && 'O texto copiou um exemplo de estilo literalmente.',
           !text && 'O texto ficou vazio depois de aplicar o perfil.',
-        ].filter(Boolean)
-        messages.push({ role: 'user', content: reasons.join(' ') + ' Reescreva o rascunho seguindo todas as restrições do perfil.' })
-      }
+        ].filter(Boolean).join(' '),
+      })
     }
     return failure('O modelo não respeitou todas as restrições do perfil de escrita. Tente gerar novamente.')
   } catch {
     return failure('Rascunho por modelo indisponível no momento. O modelo local não respondeu.')
   }
+}
+
+export const draftPersonaWithModel = async (
+  profile: CreatorWritingProfile, examples: PersonaVoiceExamples, request: DraftRequest,
+): Promise<Result<GeneratedDraftText>> => {
+  const result = await draftWithProfile(profile.profile, [{ role: 'system', content: buildDraftPrompt(profile, examples, request) }],
+    examples.rows.filter((example) => voiceKind(example.kind) === voiceKind(request.kind)).flatMap(({ text, modelText }) => [text, ...(modelText ? [modelText] : [])]).join('\n'),
+    { seed: request.seed ?? 42, temperature: request.temperature ?? 0.2 })
+  return result.ok ? success({ ...result.value, personaId: profile.personaId, kind: request.kind }) : result
 }

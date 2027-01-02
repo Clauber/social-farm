@@ -1,5 +1,5 @@
 import type { ConnectedDevice, Device } from '@/lib/device'
-import type { Draft } from '@/lib/drafts'
+import type { VoiceExample, Draft } from '@/lib/drafts'
 import type { PhoneAccount } from '@/lib/iphone'
 import type { Platform } from '@/lib/platform'
 import type { WarmupRule } from '@/lib/types'
@@ -9,7 +9,7 @@ import { phoneAccount } from '@/server/iphone-runner'
 import { type Navigation, getNavigation } from '@/server/navigation'
 import { type PersonaOverview, listOverviews, listStaleAccountIds } from '@/server/overview'
 import type { CreatorWritingProfile, EditorialBookmark } from '@/lib/editorial'
-import { type DraftHistoryEvent, listAccounts, listCreatorWritingProfiles, listDevices, listDraftEvents, listDrafts, listEditorialBookmarks, listPersonas } from '@/server/store'
+import { type DraftHistoryEvent, listAccounts, listCreatorWritingProfiles, listDevices, listDraftEvents, listDrafts, listEditorialBookmarks, listPersonas, listVoiceExamples } from '@/server/store'
 import { type WarmupOverview, listWarmups, needsWarmupToday } from '@/server/warmup-overview'
 
 // O que cada tela recebe. Tudo aqui vira JSON, então nada de Date ou Map.
@@ -36,12 +36,13 @@ export const reviewScreen = (personaIds: readonly number[]): ReviewScreen => {
 export interface EditorialScreen {
   bookmarks: EditorialBookmark[]
   creators: CreatorWritingProfile[]
+  voiceExamples?: VoiceExample[]
 }
 
-export const editorialScreen = (): EditorialScreen => ({
-  bookmarks: listEditorialBookmarks(),
-  creators: listCreatorWritingProfiles(),
-})
+export const editorialScreen = (): EditorialScreen => {
+  const creators = listCreatorWritingProfiles()
+  return { bookmarks: listEditorialBookmarks(), creators, voiceExamples: listVoiceExamples(creators.map(({ personaId }) => personaId)) }
+}
 
 
 export interface PanelScreen {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, expect, it, vi } from 'vitest'
-import type { DraftResult } from '@/lib/drafts'
+import type { Result } from '@/lib/result'
 import { loadScreen } from '@/lib/load-screen'
 import { ReviewPage } from '@/pages/review'
 import type { ReviewScreen } from '@/server/screens'
@@ -18,8 +18,8 @@ const { connectPanelServer } = await import('@/test/panel-server')
 const { getDb } = await import('@/server/db')
 const { applyDraftEvent, createDraft, getDraft, insertAccount, insertPersona, listVoiceExamples } = await import('@/server/store')
 const { reviewScreen } = await import('@/server/screens')
-const { saveOwnerDraftMediaAction } = await import('@/server/actions')
-const valueOf = <T,>(result: DraftResult<T>): T => {
+const { generateDraftAction, saveOwnerDraftMediaAction } = await import('@/server/actions')
+const valueOf = <T,>(result: Result<T>): T => {
   if (!result.ok) throw new Error(result.error)
   return result.value
 }
@@ -35,10 +35,13 @@ it('edits, resubmits and approves through the real owner actions with voice feed
   Object.defineProperty(image, 'arrayBuffer', { value: async () => png.buffer })
   const media = valueOf(await saveOwnerDraftMediaAction({ personaId, file: image }))
   expect(media).toEqual({ id: expect.stringMatching(new RegExp(`^drafts/${personaId}/[0-9a-f-]+\\.png$`)), type: 'image' })
+  vi.stubEnv('EDITORIAL_VISION_URL', 'http://127.0.0.1:11434')
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ message: { content: JSON.stringify({ draft: 'Texto original do modelo.' }) } })))
+  const generated = valueOf(await generateDraftAction({ personaId, request: { kind: 'photo', context: { brief: 'Plantas pela manhã.', mediaNotes: 'Um vaso fictício.' } } }))
   const draft = valueOf(createDraft([personaId], {
-    personaId, accountId, idempotencyKey: 'review-integration',
-    content: { kind: 'photo', payload: { caption: 'Texto original do modelo.', media: [media] } },
-  }, { role: 'agent', id: '0d9167f5-3e39-46fd-8da3-bd1c8c455ff8' }))
+    personaId, accountId, idempotencyKey: 'review-integration', modelText: generated.text,
+    content: { kind: 'photo', payload: { caption: generated.text, media: [media] } },
+  }, { role: 'owner' }))
   valueOf(applyDraftEvent([personaId], draft.id, draft.revision, 'submit', { role: 'owner' }))
   expect(reviewScreen([personaId]).personas).toEqual([{ id: personaId, name: 'Ana' }])
   expect(reviewScreen([personaId]).accounts).toEqual([{ id: accountId, personaId, handle: 'ana_exemplo' }])
@@ -66,7 +69,9 @@ it('edits, resubmits and approves through the real owner actions with voice feed
     scheduledAt: new Date('2030-06-20T10:30').getTime() / 1000,
   })
   expect(screen.getByText('Conteúdo aprovado na revisão 4')).toBeVisible()
-  expect(listVoiceExamples([personaId])).toEqual([expect.objectContaining({ source: 'owner_edit', text: 'Texto revisado pelo dono.' })])
+  fireEvent.click(screen.getByText('Saída do modelo'))
+  expect(screen.getByText(generated.text)).toBeVisible()
+  expect(listVoiceExamples([personaId])).toEqual([expect.objectContaining({ source: 'owner_edit', text: 'Texto revisado pelo dono.', modelText: generated.text })])
   expect(listVoiceExamples([otherId])).toEqual([])
   fireEvent.click(screen.getByText('Histórico de alterações'))
   expect(screen.getByText(/Editado/)).toBeVisible()

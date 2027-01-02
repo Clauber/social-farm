@@ -29,7 +29,7 @@ const seed = (kind: DraftKind = 'photo', status: DraftStatus = 'in_review', pers
   const text = 'body' in content.payload ? content.payload.body : content.payload.caption
   const draft: Draft = {
     ...content, id: data.drafts.length + 1, personaId, accountId: personaId, status,
-    modelText: text, finalText: text, revision: 1, approvedRevision: null, idempotencyKey: 'fixture-' + data.drafts.length,
+    modelText: text, modelTextSource: 'model', finalText: text, revision: 1, approvedRevision: null, idempotencyKey: 'fixture-' + data.drafts.length,
     createdBy: 'agent:0d9167f5-3e39-46fd-8da3-bd1c8c455ff8', claimedAt: null, attemptId: null,
     deviceId: null, shareTappedAt: null, platformUrl: null, error: null, scheduledAt: null,
     createdAt: 1700000000, updatedAt: 1700000000,

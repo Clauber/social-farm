@@ -13,7 +13,7 @@ import {
   approveDraftAction, editDraftAction, markDraftPostedAction, rejectDraftAction, requeueDraftAction,
   requestDraftChangesAction, resolveDraftPublishedAction, submitDraftAction, withdrawDraftApprovalAction,
 } from '@/lib/actions'
-import type { Draft, DraftResult } from '@/lib/drafts'
+import type { Draft, DraftContent, DraftResult } from '@/lib/drafts'
 import { type Result, success } from '@/lib/result'
 import { approveDraftSchema, resolveDraftSchema, type DraftCommandInput } from '@/schemas/drafts'
 import { reviewEditSchema, reviewNoteSchema } from '@/schemas/review'
@@ -26,7 +26,7 @@ const commandOf = (draft: Draft): DraftCommandInput => ({ personaId: draft.perso
 const EditReviewForm = ({ draft, perform, close }: FormProps): ReactNode => {
   const form = useActionForm({
     schema: reviewEditSchema,
-    defaultValues: { ...commandOf(draft), content: { kind: draft.kind, payload: draft.payload } },
+    defaultValues: { ...commandOf(draft), content: { kind: draft.kind, payload: draft.payload } as DraftContent },
     action: (values) => perform(() => editDraftAction(values)),
     onSuccess: close,
   })

@@ -19,7 +19,7 @@ vi.stubEnv('UGC_DATA_DIR', dir)
 const { connectPanelServer } = await import('@/test/panel-server')
 const { getDb } = await import('@/server/db')
 const { deleteEditorialBookmarkAction, saveEditorialBookmarkAction } = await import('@/server/actions')
-const { deletePersona, getCreatorWritingProfile, insertEditorialBookmark, insertPersona, listEditorialBookmarks, listPersonas } = await import('@/server/store')
+const { deletePersona, getCreatorWritingProfile, insertEditorialBookmark, insertPersona, listEditorialBookmarks, listPersonas, saveVoiceExample, listVoiceExamples } = await import('@/server/store')
 
 const show = () => renderAt(<EditorialPage />, '/editorial', ({ request }) => loadScreen<EditorialScreen>('/editorial', request.signal))
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
@@ -47,6 +47,35 @@ afterAll(() => {
   getDb().close()
   vi.unstubAllEnvs()
   rmSync(dir, { recursive: true })
+})
+
+it('reloads English voice settings and isolates example CRUD and provenance when switching creators', async () => {
+  const a = insertPersona('voice-a@example.com', '')
+  const b = insertPersona('voice-b@example.com', '')
+  saveVoiceExample([b], { personaId: b, kind: 'comment', text: 'B-only writing example' })
+  show()
+  await screen.findByLabelText('Criadora')
+  chooseCreator(a)
+  input('Idioma dos rascunhos', 'en')
+  click('Salvar perfil')
+  await screen.findByText('Perfil salvo.')
+  expect(getCreatorWritingProfile(a)?.profile.language).toBe('en')
+  input('Novo exemplo', 'A-only garden example')
+  click('Adicionar exemplo')
+  expect(await screen.findByText('Origem: Manual')).toBeVisible()
+  expect(screen.getByLabelText('Texto do exemplo')).toHaveValue('A-only garden example')
+  expect(screen.queryByDisplayValue('B-only writing example')).toBeNull()
+  input('Texto do exemplo', 'A-only edited example')
+  click('Salvar exemplo')
+  await waitFor(() => expect(listVoiceExamples([a])[0]?.text).toBe('A-only edited example'))
+  chooseCreator(b)
+  expect(screen.getByLabelText('Texto do exemplo')).toHaveValue('B-only writing example')
+  expect(screen.queryByDisplayValue('A-only edited example')).toBeNull()
+  chooseCreator(a)
+  expect(screen.getByLabelText('Idioma dos rascunhos')).toHaveValue('en')
+  click('Excluir exemplo')
+  await waitFor(() => expect(screen.queryByLabelText('Texto do exemplo')).toBeNull())
+  expect(listVoiceExamples([b])[0]?.text).toBe('B-only writing example')
 })
 
 it('saves a manually entered URL, caption, image and notes, then deletes the reference', async () => {
@@ -179,7 +208,7 @@ it('edits, saves, resets and deletes a creator profile without leaking drafts or
   chooseCreator(ana)
   expect(screen.getByText('Sem perfil salvo (padrão neutro)')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Excluir perfil' })).toHaveAttribute('aria-disabled', 'true')
-  expect(screen.getByText('As edições feitas nos rascunhos não são salvas automaticamente como feedback.')).toBeVisible()
+  expect(screen.getByText('Ao aprovar um rascunho, o texto final vira um exemplo apenas desta criadora.')).toBeVisible()
   expect(screen.getByLabelText('Tom de voz')).toHaveValue('neutro')
 
   input('Tom de voz', 'rascunho sem salvar')
@@ -198,13 +227,12 @@ it('edits, saves, resets and deletes a creator profile without leaking drafts or
   input('Uso de emojis', 'sparingly')
   input('Tom de voz', 'informal')
   input('Vocabulário e gírias', 'bora')
-  input('Exemplos de estilo (referência, nunca copiados)', 'bora ver as folhas')
   input('Exclusões explícitas', 'oferta, desconto')
   click('Salvar perfil')
   await screen.findByText('Perfil personalizado salvo')
   expect(getCreatorWritingProfile(ana)?.profile).toEqual({
     capitalization: 'lowercase', lowercaseI: true, punctuation: 'minimal', sentenceLength: 'short', emojiUse: 'sparingly',
-    tone: 'informal', vocabulary: 'bora', examples: 'bora ver as folhas', exclusions: 'oferta, desconto',
+    tone: 'informal', vocabulary: 'bora', examples: '', exclusions: 'oferta, desconto',
   })
   click('Restaurar padrão neutro')
   expect(await screen.findByText('Perfil restaurado para o padrão neutro.')).toBeVisible()

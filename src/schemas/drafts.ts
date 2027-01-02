@@ -37,6 +37,7 @@ export const createDraftSchema = payload({
   accountId: id.nullable(),
   content: z.unknown(),
   idempotencyKey: text,
+  modelText: text.max(5000, 'Use até 5.000 caracteres no texto do modelo.').optional(),
 })
 export const draftCommandSchema = payload({
   personaId: id,
@@ -47,7 +48,7 @@ export const draftCommandSchema = payload({
 export const approveDraftSchema = draftCommandSchema.extend({
   scheduledAt: z.number('Informe uma data em segundos.').int('Informe uma data em segundos inteiros.').positive('Informe uma data positiva.').nullable().optional(),
 })
-export const editDraftSchema = draftCommandSchema.extend({ content: z.unknown() })
+export const editDraftSchema = draftCommandSchema.extend({ content: z.unknown(), modelText: createDraftSchema.shape.modelText })
 
 export const draftEventDetailsSchema = payload({
   scheduledAt: approveDraftSchema.shape.scheduledAt,
