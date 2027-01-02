@@ -168,3 +168,34 @@ export const dismissComments = (els) => {
 
 export const publishButton = (els) =>
   only(els.filter((e) => button(e) && /^(?:publicar|publicar comentário|enviar comentário|post(?: comment)?|send(?: comment)?)$/i.test(label(e))))
+
+export const instagramPostUrl = (value) => {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || !['instagram.com', 'www.instagram.com'].includes(url.hostname)
+      || url.username || url.password || url.port || !/^\/(?:p|reel)\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) return null
+    return 'https://www.instagram.com' + url.pathname.replace(/\/?$/, '/')
+  } catch { return null }
+}
+
+export const commentRows = (els) => els.filter((e) =>
+  e.role === 'text' && /\b(?:disse|comentou|said|commented)\b/i.test(label(e))).map((e) => label(e))
+
+export const capturedPost = (els) => ({
+  caption: els.filter((e) => /(?:feed_comment|caption|row_feed_comment_textview)/.test(e.resourceId ?? '')
+    && !commentRows([e]).length).map((e) => label(e)).join('\n'),
+  comments: commentRows(els),
+})
+
+export const canReadPostTap = (els, hit) => !!hit && hit.enabled !== false
+  && !forbidden.test(label(hit))
+  && /^(?:View all \d+ comments|View all comments|Ver todos os comentários|more|mais)$/i.test(label(hit))
+  && !els.some((e) => /log in|captcha|password|verification/i.test(label(e)))
+
+export const aiLabelSwitch = (els) => {
+  const row = only(els.filter((e) => /^(?:Add AI label|Adicionar rótulo de IA)$/i.test(label(e))))
+  if (!row) return
+  return only(els.filter((e) => typeof e.checked === 'boolean' && e.enabled !== false && e.frame
+    && Math.abs(e.frame.y + e.frame.h / 2 - row.frame.y - row.frame.h / 2) < Math.max(row.frame.h, e.frame.h)
+    && e.frame.x > row.frame.x))
+}

@@ -130,7 +130,11 @@ export const readTree = (nodes, { bundle, platform, scale, viewport }) => {
       clickable: !!node.clickable,
       inside: children.map(labelOf),
       role, label,
-      ...(field ? { value: node.hintShowing ? '' : clean(node.value ?? node.text), focused: !!node.focused } : {}),
+      nodeId: node.index,
+      resourceId: node.identifier ?? '',
+      ...((node.checkable || /(?:Switch|CheckBox)$/.test(node.type ?? '') || typeof node.checked === 'boolean')
+        ? { checked: !!node.checked } : {}),
+      ...(field ? { value: node.hintShowing ? '' : (node.value ?? node.text ?? ''), focused: !!node.focused } : {}),
       ...(selected ? { selected } : {}),
       enabled: node.enabled !== false,
       frame: { x: point(node.rect.x), y: point(node.rect.y), w: point(node.rect.width), h: point(node.rect.height) },
@@ -148,6 +152,12 @@ export const readTree = (nodes, { bundle, platform, scale, viewport }) => {
 export const findTarget = (elements, target) => {
   const point = /^(\d+),(\d+)$/.exec(target)
   if (point) return { x: Number(point[1]), y: Number(point[2]) }
+  const identity = /^(nodeId|resourceId)=(.+)$/.exec(target)
+  if (identity) {
+    const hit = only(elements.filter((e) => e.enabled && String(e[identity[1]]) === identity[2]))
+    if (!hit) throw Error('O controle mudou ou não é único.')
+    return { x: Math.round(hit.frame.x + hit.frame.w / 2), y: Math.round(hit.frame.y + hit.frame.h / 2) }
+  }
   const selector = /^role=(\w+)(?: label(~?)="(.*)")?$/.exec(target)
   const hits = elements.filter((e) => e.enabled && e.role !== 'application' && (selector
     ? e.role === selector[1] && (selector[3] === undefined || (selector[2] ? e.label.includes(selector[3]) : e.label === selector[3]))

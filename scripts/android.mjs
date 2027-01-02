@@ -1,7 +1,7 @@
 // Controla um Android com os mesmos comandos e respostas em JSON do `iph`, para a ponte e a fila tratarem os dois igual.
 // O agent-device lê a tela, toca e digita. O adb informa o app em foco, tira a foto da tela e lista os aparelhos.
-import { execFile } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { writeFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +9,9 @@ import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { platforms } from '../src/lib/platform.ts'
 import { findTarget, readTree } from './android-tree.mjs'
+import { prepareWorkIme, typeWorkText, restoreWorkIme } from './android-input.mjs'
+import { importMedia, cleanupMedia } from './android-media.mjs'
+import { instagramPostUrl } from './instagram.mjs'
 
 const run = promisify(execFile)
 const argv = process.argv.slice(2)
@@ -91,6 +94,7 @@ const status = async () => {
   const output = await shell('dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity"; wm density; dumpsys window | grep -m1 -E "isKeyguardShowing=|mDreamingLockscreen=|isStatusBarKeyguard="; dumpsys power | grep -m1 mWakefulness=')
   const density = Number([...output.matchAll(/density: (\d+)/g)].at(-1)?.[1] ?? 160)
   return {
+    user: /ResumedActivity[^\n]*?\bu(\d+)\b/.exec(output)?.[1] ?? '0',
     bundle: /ResumedActivity[^\n]*?\s([\w.]+)\/[\w.$]+/.exec(output)?.[1] ?? '',
     scale: density / 160,
     locked: /(?:isKeyguardShowing|mDreamingLockscreen|isStatusBarKeyguard)=true/.test(output) || /mWakefulness=(?:Asleep|Dozing)/.test(output),
@@ -107,9 +111,10 @@ const look = async () => {
 
 const press = ({ x, y }, scale) => agent('press', String(Math.round(x * scale)), String(Math.round(y * scale)))
 
-const findUserActivity = async (bundle) => {
+const findUserActivity = async (bundle, requestedUser) => {
   const users = [...(await shell('pm list users')).matchAll(/UserInfo\{(\d+):[^}]*\}\s+running/g)].map((m) => m[1])
   for (const user of users) {
+    if (requestedUser !== undefined && user !== requestedUser) continue
     const out = String(await adb('shell', 'cmd', 'package', 'resolve-activity', '--user', user, '--brief', bundle)).replaceAll('\r', '')
     const component = out.split('\n').map((line) => line.trim()).find((line) => /^[\w.]+\/[\w.$]+$/.test(line))
     if (component) return { user, component }
@@ -130,12 +135,12 @@ const launch = async (bundle, ...options) => {
   // O teclado auxiliar é o único que aceita acentos. O comando `close` devolve o teclado da pessoa.
   try {
     await agent('open', bundle, '--test-ime', '--no-snapshot', ...(restart ? ['--relaunch'] : []))
-    return {}
+    if (!options.includes('--work-profile')) return {}
   } catch (error) {
     if (!/No package found matching/i.test(error.message)) throw error
   }
   // Perfis de trabalho (como Island) instalam o app em um usuário Android secundário em execução.
-  const found = await findUserActivity(bundle)
+  const found = await findUserActivity(bundle, options.includes('--work-profile') ? '10' : undefined)
   if (!found) throw problem('agent_failed', `No package found matching "${bundle}".`)
   if (restart) await adb('shell', 'am', 'force-stop', '--user', found.user, bundle)
   await adb('shell', 'am', 'start', '--user', found.user, '-n', found.component)
@@ -150,6 +155,14 @@ const tap = async (target) => {
     const { elements, scale } = await look()
     await press(findTarget(elements, target), scale)
   }
+  return {}
+}
+
+const tapChecked = async (requestJson) => {
+  const { resolveComposerTap } = await import('./instagram-compose.mjs')
+  const { elements, scale } = await look()
+  const target = resolveComposerTap(elements, JSON.parse(requestJson), process.env.SOCIAL_FARM_LIVE_PUBLISH === '1')
+  await press(findTarget(elements, 'nodeId=' + target.nodeId), scale)
   return {}
 }
 
@@ -185,7 +198,12 @@ const type = async (text, option) => {
   if (!field?.focused) throw problem('no_focus', 'Nenhum campo de texto está em foco.', { sent: false })
   // Uma busca nova substitui a anterior.
   if (submit && field.value) await shell(`input keyevent KEYCODE_MOVE_END${' KEYCODE_DEL'.repeat(field.value.length)}`)
-  await agent('type', text)
+  const { user } = await status()
+  if (user !== '0') {
+    const apk = path.resolve(path.dirname(agentBin), '../android/ime-helper/dist/agent-device-android-ime-helper-0.22.21.apk')
+    await prepareWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, user, apk)
+    await typeWorkText(adb, user, text)
+  } else await agent('type', text)
   const value = fieldOf((await look()).elements)?.value
   if (value !== text) throw problem('type_not_verified', 'O texto digitado não confere com o campo.', { sent: true, submit_sent: false, value })
   if (submit) await shell('input keyevent KEYCODE_ENTER')
@@ -233,12 +251,72 @@ const read = async () => {
   return { apps: [{ bundle_id: bundle }], elements }
 }
 
-const close = async () => {
-  await agent('close')
-  return {}
+const close = async (bundle) => {
+  if (!bundle) { await agent('close'); return {} }
+  if (!/^[a-zA-Z0-9_.]+$/.test(bundle)) throw problem('invalid_app', 'App inválido.')
+  const found = await findUserActivity(bundle)
+  if (found) {
+    await adb('shell', 'am', 'force-stop', '--user', found.user, bundle)
+    await restoreWorkIme(adb, agentEnv.AGENT_DEVICE_STATE_DIR, serial, found.user)
+  }
+  await agent('close', bundle)
+  await button('home')
+  const pid = String(await adb('shell', 'pidof', bundle).catch(() => Buffer.from(''))).trim()
+  if (pid) throw problem('close_failed', 'O processo do app ainda está ativo.')
+  return { closed: bundle, processEnded: true }
 }
 
-const verbs = { devices, read, launch, tap, swipe, type, screenshot, button, close }
+const openUrl = async (url) => {
+  const normalized = instagramPostUrl(url)
+  if (!normalized) throw problem('invalid_url', 'Informe o URL de um post do Instagram.')
+  await launch('com.instagram.android', '--work-profile')
+  const found = await findUserActivity('com.instagram.android')
+  if (found?.user !== '10') throw problem('wrong_profile', 'O Instagram deve estar no perfil de trabalho.')
+  await adb('shell', 'am', 'start', '--user', found.user, '-a', 'android.intent.action.VIEW', '-d', normalized, '-p', 'com.instagram.android')
+  await wait(1200)
+  return { url: normalized, ...(await read()) }
+}
+
+const writeContent = (command, bytes) => new Promise((resolve, reject) => {
+  const child = spawn('adb', [...(serial ? ['-s', serial] : []), ...command], { stdio: ['pipe', 'ignore', 'pipe'] })
+  const timer = setTimeout(() => child.kill(), 30_000)
+  child.stderr.resume()
+  child.on('error', reject)
+  child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(Error('A transferência de mídia falhou.')) })
+  child.stdin.on('error', reject)
+  child.stdin.end(bytes)
+})
+const importFiles = async (manifestFile) => {
+  const request = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  const result = await importMedia(adb, writeContent, request.files, '10', (items) =>
+    writeFileSync(manifestFile + '.imported.json', JSON.stringify(items), { mode: 0o600 }))
+  return result
+}
+const cleanupFiles = async (manifestFile) => ({ receipts: await cleanupMedia(adb, JSON.parse(readFileSync(manifestFile, 'utf8'))) })
+
+const composePost = async (requestFile) => {
+  const { createComposer } = await import('./instagram-compose.mjs')
+  const request = JSON.parse(readFileSync(requestFile, 'utf8'))
+  const controller = createComposer(async (command, ...values) => {
+    if (command === 'wait') { await wait(700); return {} }
+    if (command === 'screenshot') {
+      const file = requestFile + '.' + Date.now() + '.png'
+      await screenshot('--output', file)
+      return { file }
+    }
+    if (!Object.hasOwn(verbs, command)) throw Error('unsupported_bridge_command')
+    return verbs[command](...values)
+  })
+  try {
+    const receipt = await controller.compose(request)
+    return { receipt }
+  } finally {
+    try { await controller.discard() } finally { await close('com.instagram.android') }
+  }
+}
+
+const verbs = { devices, read, launch, tap, swipe, type, screenshot, button, close,
+  'open-url': openUrl, 'import-media': importFiles, 'cleanup-media': cleanupFiles, 'compose-post': composePost, 'tap-checked': tapChecked }
 
 try {
   if (!Object.hasOwn(verbs, verb)) throw problem('unknown_command', `Comando desconhecido. Use ${Object.keys(verbs).join(', ')}.`)
