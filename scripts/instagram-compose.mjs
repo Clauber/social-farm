@@ -27,7 +27,7 @@ export const composerScreen = (els) => {
   if (field(els) && has(els, 'New reel') && (has(els, 'Next') || (field(els).focused && has(els, 'OK')))) return 'reel-caption'
   if (has(els, 'Reel preview playing') && has(els, 'Next')) return 'reel-preview'
   if (has(els, 'Filter') && has(els, 'Text') && has(els, 'Gallery') && has(els, 'Next') && has(els, 'Back')) return 'post-edit'
-  if (has(els, 'Recents') && has(els, 'Videos') && has(els, 'All Albums')) return 'album-source'
+  if ((has(els, 'Recents') || has(els, 'Photos')) && has(els, 'Videos') && has(els, 'All Albums')) return 'album-source'
   if (has(els, 'Select album') && has(els, 'Albums')) return 'albums'
   if (els.some((e) => /^SF-[0-9a-f]{12}(?:,|$)/.test(e.label))
     && !els.some((e) => /thumbnail created on/.test(e.label))) return 'albums'
@@ -156,6 +156,11 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
   }
   const caption = async (kind, text) => {
     const expected = kind === 'story' ? 'story-caption' : kind === 'reel' ? 'reel-caption' : 'post-caption'
+    if (kind === 'story' && !text) {
+      const els = await read()
+      if (composerScreen(els) !== 'story-editor' || !has(els, 'Add a caption…')) throw Error('caption_not_empty')
+      return ''
+    }
     if (kind === 'story') await tap('story-editor', 'Add a caption…')
     const input = kind === 'story' ? (els) => storyField(els) ?? field(els) : field
     await step(expected, input)
@@ -165,8 +170,8 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
     const value = input(await read())?.value
     if (answer.submit_sent || value !== text) throw Error('caption_mismatch')
     if (kind === 'story') {
-      if (has(await read(), 'Done')) await tap('story-caption', 'Done')
-      else await back('story-caption')
+      if (!has(await read(), 'Done')) throw Error('story_caption_commit_unavailable')
+      await tap('story-caption', 'Done')
     } else {
       const els = await read()
       if (!has(els, 'OK')) throw Error('caption_dismiss_unavailable')
@@ -177,7 +182,7 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
   const aiLabel = async (kind) => {
     const expected = kind === 'story' ? 'story-ai' : kind === 'reel' ? 'reel-caption' : 'post-caption'
     if (kind === 'story') {
-      await step(['story-editor', 'story-caption'], (els) => only(els.filter((e) => e.label === '@2131965566')))
+      await step('story-editor', (els) => only(els.filter((e) => e.label === '@2131965566')))
       await tap('story-menu', 'Label AI')
     }
     let control = aiLabelSwitch(await read())
@@ -216,10 +221,10 @@ export const createComposer = (bridge, assertCurrent = () => {}) => {
       await bridge('wait')
       if (!matchesProfile(await read(), handle.replace(/^@/, '').toLowerCase())) throw Error('account_mismatch')
       if (kind === 'story') await tap('profile', 'Add to story')
-      else if (kind === 'reel') {
+      else {
         await tap('profile', 'Create New')
-        await tap('create-menu', 'Create new reel')
-      } else await tap('profile', 'Create')
+        await tap('create-menu', kind === 'reel' ? 'Create new reel' : 'Create new post')
+      }
       await mode(kind)
       await select(kind, imported)
       const captionReadback = await caption(kind, text)

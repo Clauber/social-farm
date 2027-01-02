@@ -21,6 +21,7 @@ const messages: Record<string, string> = {
   ai_label_unavailable: 'O controle do rótulo de IA não foi localizado. Nada foi compartilhado.',
   ai_label_not_enabled: 'O rótulo de IA não foi confirmado como ativo. Nada foi compartilhado.',
   caption_mismatch: 'A legenda lida no aparelho não confere com a aprovada.',
+  story_caption_commit_unavailable: 'O Instagram não ofereceu um controle para confirmar a legenda do Story. Nada foi compartilhado.',
   stale_approval: 'A aprovação mudou ou foi retirada. Nada foi compartilhado.',
   gallery_identity_mismatch: 'A galeria não corresponde às mídias importadas.',
   gallery_order_mismatch: 'A ordem das mídias selecionadas não confere.',

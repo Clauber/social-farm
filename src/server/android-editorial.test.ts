@@ -124,10 +124,11 @@ it('waits for a transitioning screen without tapping while its signature is unkn
 })
 
 it('recognizes the explicit creation menu above the profile without entering live video', () => {
-  const labels = ['Edit profile', 'Perfil', 'Create New', 'Create new reel', 'Create new story', 'Create new live video']
+  const labels = ['Edit profile', 'Perfil', 'Create New', 'Create new reel', 'Create new story', 'Create new live video', 'Create new post']
   const elements = labels.map((label, index) => button(label, index))
   expect(composerScreen(elements)).toBe('create-menu')
   expect(resolveComposerTap(elements, { screen: 'create-menu', target: elements[4] })).toBe(elements[4])
+  expect(resolveComposerTap(elements, { screen: 'create-menu', target: elements[6] })).toBe(elements[6])
   expect(() => resolveComposerTap(elements, { screen: 'create-menu', target: elements[5] })).toThrow('unsafe_control')
 })
 
@@ -139,14 +140,64 @@ it('binds the story caption input to the synthetic-media editor and rejects a no
   expect(composerScreen([{ ...input, focused: false }, ...toolbar, button('Your story'), button('Share to')])).toBe('story-editor')
 })
 
+it.each([{ caption: 'Café 🌈', done: true }, { caption: 'Café 🌈', done: false }, { caption: '', done: false }])('handles the story caption commit control for %j without publishing', async ({ caption, done }) => {
+  let state = 'home'
+  let value = ''
+  let focused = false
+  let checked = false
+  const targets: string[] = []
+  const elements = () => {
+    const buttons = (labels: string[]) => labels.map((label, index) => button(label, index + 1))
+    if (state === 'home') return buttons(['Perfil', 'Create'])
+    if (state === 'profile') return buttons(['Edit profile', 'Perfil', 'brand.test', 'Add to story'])
+    if (state === 'picker') return buttons(['Add to story', 'Album switcher, Recents', 'Photo thumbnail created on January 1, 2027 1:00 AM'])
+    if (state === 'albums') return buttons(['Select album', 'Albums', 'SF-123456789abc'])
+    if (state === 'editor') return buttons(['Your story', 'Share to', 'Cancel', '@2131965566', 'Add a caption…'])
+    if (state === 'caption') return [...buttons(['Cancel', 'Add text', '@2131965566', ...(done ? ['Done'] : [])]), { ...button('Add a comment…', 8), role: 'text_field', value, focused }]
+    if (state === 'menu') return buttons(['Draw', 'Label AI'])
+    return [button('AI label', 1), { role: 'text', label: 'Add AI label', frame: { x: 10, y: 100, w: 150, h: 30 } },
+      { ...button('', 3), resourceId: bundle + ':id/toggle', checked, frame: { x: 343, y: 100, w: 52, h: 32 } }]
+  }
+  const composer = createComposer(async (verb: string, arg: string) => {
+    if (verb === 'read') return { apps: [{ bundle_id: bundle }], elements: elements() }
+    if (verb === 'screenshot') return { file: '/synthetic/story.png' }
+    if (verb === 'button') {
+      if (state !== 'ai') throw Error('Back would discard the story before AI verification')
+      state = 'editor'
+    }
+    if (verb === 'type') { value = arg; return { submit_sent: false, value } }
+    if (verb === 'tap-checked') {
+      const target = JSON.parse(arg).target
+      targets.push(target.label)
+      if (target.label === 'Perfil') state = 'profile'
+      else if (target.label === 'Add to story') state = 'picker'
+      else if (target.label.startsWith('Album switcher,')) state = 'albums'
+      else if (target.label === 'SF-123456789abc') state = 'picker'
+      else if (target.label.startsWith('Photo thumbnail')) state = 'editor'
+      else if (target.label === 'Add a caption…') state = 'caption'
+      else if (target.label === 'Add a comment…') focused = true
+      else if (target.label === 'Done') state = 'editor'
+      else if (target.label === '@2131965566') state = 'menu'
+      else if (target.label === 'Label AI') state = 'ai'
+      else if (target.resourceId?.endsWith('/toggle')) checked = true
+    }
+    return {}
+  })
+  const result = composer.compose({ kind: 'story', handle: 'brand.test', caption, imported: { album: 'SF-123456789abc', items: [{ type: 'image' }] } })
+  if (caption && !done) await expect(result).rejects.toThrow('story_caption_commit_unavailable')
+  else expect(await result).toMatchObject({ captionReadback: caption, aiLabel: { checked: true }, stopScreen: 'story-editor' })
+  expect(targets).not.toContain('Your story')
+  expect(targets).not.toContain('Share to')
+})
+
 it('recognizes the story-comments information sheet and allows its OK control', () => {
   const elements = ['Now people can show love by leaving you a comment', 'OK'].map((label, index) => button(label, index))
   expect(composerScreen(elements)).toBe('story-comments-info')
   expect(resolveComposerTap(elements, { screen: 'story-comments-info', target: elements[1] })).toBe(elements[1])
 })
 
-it('recognizes the story album source sheet before opening its full album list', () => {
-  expect(composerScreen(['Recents', 'Videos', 'All Albums'].map((label, index) => button(label, index)))).toBe('album-source')
+it.each(['Recents', 'Photos'])('recognizes the story album source sheet headed %s', (heading) => {
+  expect(composerScreen([heading, 'Videos', 'All Albums'].map((label, index) => button(label, index)))).toBe('album-source')
 })
 
 it('recognizes photo editing before the optional music recommendations load', () => {
