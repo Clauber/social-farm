@@ -397,8 +397,7 @@ it('grounds each draft in the same reference and only the selected creator profi
         imageMeta: { width: 1, height: 1, format: 'png', orientation: 'square', aspectRatio: '1:1', bytes: png.length },
       })
       expect(JSON.stringify(body)).not.toContain(bookmark.referenceUrl)
-      expect(JSON.stringify(body)).not.toMatch(/biografia/)
-      expect(JSON.stringify(body)).not.toContain(index === 0 ? 'Dora privada' : 'Clara privada')
+      expect(JSON.stringify(body)).not.toMatch(/biografia|Clara privada|Dora privada/)
     }
   })
 })
